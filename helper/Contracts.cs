@@ -23,7 +23,7 @@ internal sealed record MetricsPayload(
     string Status,
     string DataSource,
     IReadOnlyList<ActivePort> ActivePorts,
-    EnhancedModeSnapshot Enhanced)
+    EnhancedModeSnapshot Enhanced, int SampleIntervalMs = 100)
 {
     public static MetricsPayload Offline(
         long timestampMs,
