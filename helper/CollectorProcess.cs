@@ -56,7 +56,7 @@ internal sealed class CollectorProcess(HelperConfig config)
         // Use the same host even when elevation does not inherit DOTNET_ROOT.
         var runtime = new DirectoryInfo(RuntimeEnvironment.GetRuntimeDirectory());
         var dotnet = Path.Combine(runtime.Parent?.Parent?.Parent?.FullName ?? runtime.FullName, "dotnet.exe");
-        var frameworkDependent = File.Exists(dotnet);
+        var frameworkDependent = !File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll")) && File.Exists(dotnet);
         var start = new ProcessStartInfo
         {
             FileName = frameworkDependent ? dotnet : Environment.ProcessPath!,
