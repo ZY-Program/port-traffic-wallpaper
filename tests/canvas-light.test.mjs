@@ -49,6 +49,39 @@ test('single-port waves share the row until hovered, then split RX above TX', ()
   }
 });
 
+test('bright traffic keeps the original tapered head at rest and on hover', () => {
+  for (const direction of ['rx', 'tx']) {
+    for (const [hover, width, height, glint] of [[0, 12, 4.984, 0.2848], [1, 18, 7.5, 0.52866]]) {
+      const ctx = recordingCanvas();
+      let coreRadius;
+      ctx.arc = (x, y, r) => { coreRadius = r; };
+      paintParticle(ctx, {
+        direction, age: 3, life: 6, x: 420, radius: 1.78, trail: 100, intensity: 0.755,
+      }, 50, hover);
+      const [, x, y, w, h] = ctx.images.at(-1);
+      assert.equal(w, width);
+      assert.ok(Math.abs(h - height) < 1e-6);
+      assert.equal(x + w / 2, 420);
+      assert.equal(y + h / 2, 50);
+      assert.ok(Math.abs(coreRadius - glint) < 1e-6);
+    }
+  }
+});
+
+test('entry alignment follows the screen scale and releases by mid-flight', () => {
+  const ctx = recordingCanvas();
+  const point = Object.freeze({
+    direction: 'tx', age: 0, life: 12, x: 52.125, radius: 1.16, trail: 42, intensity: 0.58,
+  });
+  const centers = [];
+  ctx.arc = (x, y) => centers.push([x, y]);
+  for (const dpr of [1, 1.25, 2, 0]) paintParticle(ctx, point, 50, 0, dpr);
+  paintParticle(ctx, { ...point, age: 2 }, 50, 0, 1);
+  paintParticle(ctx, { ...point, age: 6 }, 50, 0, 1);
+  paintParticle(ctx, { ...point, age: 9 }, 50, 0, 1);
+  assert.deepEqual(centers, [50.5, 50, 50.25, 50, 50.25, 50, 50].map(y => [point.x, y]));
+});
+
 test('sparse points stay legible at entry, keep layer opacity and fade at expiry', () => {
   function capture(direction, age, hover = 0, opacity = 1) {
     const ctx = recordingCanvas();
@@ -68,12 +101,16 @@ test('sparse points stay legible at entry, keep layer opacity and fade at expiry
     const entry = capture(direction, 1 / 144);
     const middle = capture(direction, 6);
     assert.equal(entry.draws.length, 2);
-    assert.ok(entry.head.width >= 9 && entry.head.height >= 4);
-    assert.ok(entry.core.radius >= 1);
+    // The 0.8 px reference particle has a wide, soft sprite and a tiny glint.
+    assert.ok(Math.abs(entry.head.width - 5.76) < 1e-6);
+    assert.equal(entry.head.height, 2.6);
+    assert.equal(entry.core.radius, 0.28);
     assert.ok(entry.head.alpha >= middle.head.alpha * 0.65);
     assert.ok(entry.head.alpha < middle.head.alpha);
     assert.ok(middle.head.alpha <= 0.6);
-    assert.ok(capture(direction, 6, 1).core.alpha > middle.core.alpha);
+    const highlighted = capture(direction, 6, 1);
+    assert.ok(highlighted.core.alpha > middle.core.alpha);
+    assert.equal(highlighted.core.radius, 0.28);
     assert.equal(capture(direction, 6, 0, 0.5).core.alpha, middle.core.alpha / 2);
     assert.ok(capture(direction, 11.95).head.alpha < entry.head.alpha / 2);
     assert.equal(capture(direction, 12).draws.length, 0);

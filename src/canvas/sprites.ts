@@ -24,7 +24,6 @@ function stroke(
   paint: string | CanvasGradient, width: number, alpha: number,
 ) {
   const y = ctx.canvas.height / 2;
-  ctx.lineCap = 'round';
   ctx.strokeStyle = paint;
   ctx.lineWidth = width;
   ctx.globalAlpha = alpha;
@@ -36,24 +35,33 @@ function stroke(
 
 function burst(
   ctx: CanvasRenderingContext2D, x: number, sx: number, sy: number, radius: number,
-  direction: Direction, brightness: number,
+  direction: Direction, part: 'head' | 'trail',
 ) {
   const { glow, core } = colors[direction];
   ctx.save();
   ctx.translate(x, ctx.canvas.height / 2);
   ctx.scale(sx, sy);
   const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-  halo.addColorStop(0, tint(core, brightness));
-  halo.addColorStop(0.4, tint(core, 0.25));
+  if (part === 'head') {
+    halo.addColorStop(0, tint(core, 0.7));
+    halo.addColorStop(0.22, tint(core, 0.46));
+    halo.addColorStop(0.58, tint(glow, 0.22));
+  } else {
+    halo.addColorStop(0, tint(core, 0.58));
+    halo.addColorStop(0.38, tint(core, 0.24));
+  }
   halo.addColorStop(1, tint(glow, 0));
   ctx.fillStyle = halo;
-  ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
 function createPair(doc: Document, direction: Direction) {
   const { glow, core } = colors[direction];
   const trail = sprite(doc, 256, 30);
+  trail.lineCap = 'round';
   const [from, to] = direction === 'rx' ? [6, 249] : [250, 7];
   const paint = trail.createLinearGradient(from, 15, to, 15);
   paint.addColorStop(0, tint(glow, 0));
@@ -64,17 +72,17 @@ function createPair(doc: Document, direction: Direction) {
   stroke(trail, from, to, paint, 10, 0.22);
   stroke(trail, from, to, paint, 4.5, 0.56);
   stroke(trail, from, to, paint, 1.45, 0.98);
-  burst(trail, to, 2.8, 0.48, 7.4, direction, 0.58);
+  burst(trail, to, 2.8, 0.48, 7.4, direction, 'trail');
   stroke(trail, to + (direction === 'rx' ? -13 : 13), to, tint(core, 0.74), 1.2, 1);
 
   const head = sprite(doc, 96, 28);
-  burst(head, 48, 3.2, 0.72, 14, direction, 0.7);
+  burst(head, 48, 3.2, 0.72, 14, direction, 'head');
   const spark = head.createLinearGradient(0, 14, 96, 14);
   spark.addColorStop(0, tint(core, 0));
   spark.addColorStop(0.46, tint(core, 0.66));
   spark.addColorStop(0.54, tint(core, 0.66));
   spark.addColorStop(1, tint(core, 0));
-  stroke(head, 21, 75, spark, 1.5, 1);
+  stroke(head, head.canvas.width * 0.22, head.canvas.width * 0.78, spark, 1.5, 1);
   return { trail: trail.canvas, head: head.canvas };
 }
 
