@@ -32,6 +32,8 @@ try {
         '--no-restore', '--self-contained', 'true', '-o', "$bundle\helper")
     Copy-Item -LiteralPath "$PSScriptRoot\release\start-helper.bat", "$PSScriptRoot\release\README.txt" -Destination $bundle
 
+    . "$PSScriptRoot\runtime-notices.ps1"
+    Copy-NetstatRuntimeNotices $bundle
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($bundle, $archive)
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $checked)
