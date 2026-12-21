@@ -23,6 +23,7 @@ internal sealed class RateWindow(TimeProvider clock)
 
 internal sealed class StandardSampler(AdapterResolver resolver)
 {
+    private readonly PortActivityReader ports = new();
     private readonly RateWindow rates = new(TimeProvider.System);
 
     public MetricsPayload Read(EnhancedModeSnapshot enhanced)
@@ -47,7 +48,7 @@ internal sealed class StandardSampler(AdapterResolver resolver)
             if (!online) rates.Reset();
             return new MetricsPayload(now, adapter.Id, DisplayName(adapter), selection.IsPrimary,
                 online ? rx : 0, online ? tx : 0, received, sent, Math.Max(0, adapter.Speed / 1_000_000),
-                online ? "online" : "offline", "standard", [], enhanced);
+                online ? "online" : "offline", "standard", online ? ports.ReadActivePorts(adapter) : [], enhanced);
         }
         catch (Exception e) when (e is NetworkInformationException or InvalidOperationException
                                     or NotSupportedException or UnauthorizedAccessException)

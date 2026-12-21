@@ -1,3 +1,5 @@
+PortTests.Run();
+Console.WriteLine("Port checks passed.");
 AdapterTests.Run();
 Console.WriteLine("Adapter checks passed.");
 
