@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {inBrowser} from './chromium.mjs';
-import {fixture, wavePixels} from './fixture.mjs';
+import {fixture, wavePixels, detailWaves} from './fixture.mjs';
 
 const output = resolve(process.argv[2] ?? 'dist/wallpaper');
 const manifest = JSON.parse(await readFile(join(output,'project.json'), 'utf8'));
@@ -90,6 +90,38 @@ await inBrowser(async (send, errors) => {
   await until("document.querySelector('#port-detail')?.innerText.includes('Demo Reader')", 'owning process');
   await wait(650);
   await screenshot('detail');
+
+  // Replay a heavily bound port, then a single measured packet on that port.
+  const detail = '(' + detailWaves + ')()';
+  const detailText = "document.querySelector('#port-detail')?.innerText";
+  const summary = () => evaluate("Array.from(document.querySelectorAll('#detail-summary strong'), v => v.textContent)");
+  await evaluate("testLink.show('estimated')");
+  await expectText('#enhanced-label','OFF');
+  await until('testLink.samples >= 20', 'sustained standard traffic');
+  await until('Object.values(' + detail + ').every(w => w.fronts > 0)', 'estimated traffic in both directions');
+  const estimate = await evaluate(detail);
+  for (const {fronts, coverage} of [estimate.rx, estimate.tx]) {
+    assert.ok(fronts > 0 && fronts <= 14 && coverage < 0.1, 'Expected sparse estimated waves, got ' + JSON.stringify(estimate));
+  }
+  await until(detailText + ".includes('ESTIMATED')", 'estimated source in detail');
+  assert.deepEqual(await summary(), ['—', '—', '—', '—', '0', '32', '—']);
+  await screenshot('estimated');
+
+  await evaluate("testLink.show('idle')");
+  await expectText('#enhanced-label','ETW LIVE');
+  await until(detailText + ".includes('IDLE')", 'bound port without measured traffic');
+  await until('testLink.samples >= 10 && Object.values(' + detail + ').every(w => w.fronts === 0)',
+    'estimated waves to clear while the adapter remains busy');
+  assert.deepEqual(await summary(), ['0 B/s', '0 B/s', '0', '0', '0', '32', '0']);
+  await screenshot('idle');
+
+  await evaluate("testLink.show('packet')");
+  await until('testLink.samples >= 3 && ' + detail + '.rx.fronts > 0', 'visible trail from a single received packet');
+  const pulse = await evaluate(detail);
+  assert.ok(pulse.rx.fronts > 0 && pulse.tx.fronts === 0, 'Expected only a receive wave, got ' + JSON.stringify(pulse));
+  await screenshot('single-rx');
+  await evaluate("testLink.show('busy')");
+
   await back();
   await until("document.querySelector('#port-detail')?.hidden", 'closed detail');
   await expectText('#view-range','RANGE 65472-65535');
@@ -119,4 +151,4 @@ await inBrowser(async (send, errors) => {
   assert.equal(await evaluate('typeof window.__firewallWallpaperDebug'), 'undefined');
   assert.deepEqual(errors, []);
 });
-console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, back, reconnect, resume');
+console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, estimates, idle and one-packet RX, back, reconnect, resume');

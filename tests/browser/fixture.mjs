@@ -21,7 +21,27 @@ export function fixture() {
   };
 
   window.fetch = async () => { throw new Error('HTTP control is disabled during browser tests'); };
-  const link = window.testLink = {count:0};
+  // Keep the adapter busy while the selected port has only UDP bindings.
+  // One 100 ms sample at 10 packets/s represents a single received packet.
+  const bound = {port:65535, tcpConnections:0, udpEndpoints:32, connectionCount:32};
+  const idle = {...payload, activePorts:[bound]};
+  const scenes = {
+    busy: payload,
+    estimated: {...idle, dataSource:'standard',
+      enhanced:{requested:false, status:'off', dataSource:'standard'}},
+    idle,
+    packet: {...idle, activePorts:[{...bound, rxBps:640, rxPps:10, rxAvgPacketBytes:64}]},
+  };
+  let scene = 'busy';
+  const link = window.testLink = {
+    count:0,
+    samples:0,
+    show(name) {
+      if (!scenes[name]) throw new Error('Unknown traffic fixture ' + name);
+      scene = name;
+      link.samples = 0;
+    },
+  };
   window.WebSocket = class extends EventTarget {
     static CONNECTING = 0;
     static OPEN = 1;
@@ -38,7 +58,16 @@ export function fixture() {
         this.readyState = 1;
         this.emit(new Event('open'));
         this.timer = setInterval(() => {
-          const data = JSON.stringify({...payload, timestampMs:Date.now()});
+          if (this.awaitingPaint) return;
+          const data = JSON.stringify({...scenes[scene], timestampMs:Date.now()});
+          link.samples++;
+          // Leave the one-shot frame in place until the page has had a
+          // rendering opportunity, even if the CI browser is slow.
+          if (scene === 'packet') {
+            scene = 'idle';
+            this.awaitingPaint = true;
+            requestAnimationFrame(() => { this.awaitingPaint = false; });
+          }
           this.emit(new MessageEvent('message', {data}));
         }, 100);
       }, 20);
@@ -72,4 +101,23 @@ export function wavePixels() {
     return {cyan, violet, moment};
   }
   return {upper:strip(745), lower:strip(795)};
+}
+
+// At 1440x900, the detail band is y=104..214. Count separated wave fronts
+// on interior scan lines, independent of the simulator or its spawn counters.
+export function detailWaves() {
+  const context = document.querySelector('canvas').getContext('2d');
+  function scan(y, rx) {
+    const data = context.getImageData(51, y, 1338, 1).data;
+    let fronts = 0, pixels = 0, lit = false;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i+1], b = data[i+2];
+      const visible = rx ? Math.min(g,b) > r+35 : Math.min(r,b) > g+35;
+      if (visible) pixels++;
+      if (visible && !lit) fronts++;
+      lit = visible;
+    }
+    return {fronts, coverage:pixels / (data.length / 4)};
+  }
+  return {rx:scan(131, true), tx:scan(186, false)};
 }
