@@ -1,6 +1,7 @@
 import './detail.css';
 import type { ActivePort } from '../types.ts';
-import { endpoint, formatBytes, formatRate, groupByProcess } from './model.ts';
+import type { MetricsState } from '../metrics.ts';
+import { describePort, endpoint, formatBytes, formatRate, type DetailSource } from './model.ts';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', value = '') {
   const node = document.createElement(tag);
@@ -26,7 +27,7 @@ function row(cells: string[], heading = false) {
   return line;
 }
 
-function processPanel(group: ReturnType<typeof groupByProcess>[number]) {
+function processPanel(group: ReturnType<typeof describePort>['groups'][number]) {
   const section = element('section', 'process-group');
   const header = element('header', 'process-header');
   const title = element('div', 'process-title');
@@ -65,7 +66,8 @@ export function attachDetails(root: HTMLElement) {
   const title = element('div');
   const selected = element('strong');
   selected.id = 'detail-port';
-  title.append(element('span', 'detail-kicker', 'PORT'), selected);
+  const kicker = element('span', 'detail-kicker');
+  title.append(kicker, selected);
   const summary = element('div', 'detail-summary');
   summary.id = 'detail-summary';
   const processes = element('div', 'detail-processes');
@@ -76,28 +78,24 @@ export function attachDetails(root: HTMLElement) {
 
   let previousPorts: readonly ActivePort[] | undefined;
   let previousSelection: number | null = null;
+  let previousSource: DetailSource | undefined;
 
-  function render(portNumber: number, port?: ActivePort) {
-    selected.textContent = String(portNumber);
-    const groups = port ? groupByProcess(port) : [];
-    summary.replaceChildren(
-      metric('RX', formatBytes(port?.rxBps ?? 0)),
-      metric('TX', formatBytes(port?.txBps ?? 0)),
-      metric('RX PPS', formatRate(port?.rxPps ?? 0)),
-      metric('TX PPS', formatRate(port?.txPps ?? 0)),
-      metric('TCP', port?.tcpConnections ?? 0),
-      metric('UDP', port?.udpEndpoints ?? 0),
-      metric('PROC', groups.length),
-    );
+  function render(portNumber: number, source: DetailSource, port?: ActivePort) {
+    const { label, metrics, groups, empty } = describePort(source, port);
+    if (kicker.textContent !== label) kicker.textContent = label;
+    if (portNumber !== previousSelection) selected.textContent = String(portNumber);
+    summary.replaceChildren(...metrics.map(([name, value]) => metric(name, value)));
     if (groups.length) {
       const rows = document.createDocumentFragment();
       for (const group of groups) rows.append(processPanel(group));
       processes.replaceChildren(rows);
-    } else processes.replaceChildren(element('p', 'detail-empty', port
-      ? 'NO CONNECTION DETAILS' : 'NO CURRENT ACTIVITY'));
+    } else if (processes.textContent !== empty) {
+      processes.replaceChildren(element('p', 'detail-empty', empty));
+    }
   }
 
-  function update(ports: readonly ActivePort[], port: number | null, visibility = 1) {
+  function update(state: Pick<MetricsState, 'activePorts' | 'connected' | 'dataSource'>,
+    port: number | null, visibility = 1) {
     if (port === null || visibility <= 0.001) {
       if (!panel.hidden) {
         panel.hidden = true;
@@ -114,9 +112,12 @@ export function attachDetails(root: HTMLElement) {
       panel.style.opacity = String(alpha);
       panel.style.pointerEvents = alpha >= 0.98 ? 'auto' : 'none';
     }
-    if (ports === previousPorts && port === previousSelection) return;
+    const { activePorts: ports, connected, dataSource } = state;
+    const source = connected ? dataSource : 'offline';
+    if (ports === previousPorts && port === previousSelection && source === previousSource) return;
     if (port !== previousSelection) panel.scrollTo(0, 0);
-    render(port, ports.find(entry => entry.port === port));
+    render(port, source, ports.find(entry => entry.port === port));
+    previousSource = source;
     previousPorts = ports;
     previousSelection = port;
   }
