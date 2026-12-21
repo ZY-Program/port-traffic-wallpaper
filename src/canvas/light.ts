@@ -5,8 +5,12 @@ import { colors, sprites, tint } from './sprites.ts';
 type Context = CanvasRenderingContext2D;
 
 export function paintParticle(ctx: Context, point: Particle, y: number, hover: number) {
+  if (point.age >= point.life) return;
+  // Even a slow packet must be visible on entry. Keep the last fade short in wall time.
   const phase = clamp(point.age / point.life, 0, 1);
-  const fade = Math.sin(phase * Math.PI) * point.intensity * lerp(0.8, 1, hover);
+  const pulse = 0.78 + 0.22 * Math.sin(phase * Math.PI);
+  const exit = Math.min(1, (point.life - point.age) / 0.24);
+  const fade = pulse * exit * point.intensity * lerp(0.94, 1, hover);
   if (fade < 0.015) return;
 
   const { direction, x } = point;
@@ -15,8 +19,9 @@ export function paintParticle(ctx: Context, point: Particle, y: number, hover: n
   const length = point.trail * lerp(1, 1.12, hover);
   const height = clamp(radius * lerp(3.6, 4.6, hover), 3.4, lerp(8.5, 12, hover));
   const left = direction === 'rx' ? x - length : x;
-  const w = clamp(radius * lerp(7.2, 9.5, hover), 5.4, lerp(12, 18, hover));
-  const h = clamp(radius * lerp(2.8, 3.6, hover), 2.6, lerp(5.2, 7.5, hover));
+  // A subpixel core alone nearly disappears between pixels on a 1× display.
+  const w = clamp(radius * lerp(9.4, 11, hover), 9.5, lerp(14, 19, hover));
+  const h = clamp(radius * lerp(4.2, 4.8, hover), 4.4, lerp(6, 8, hover));
 
   const alpha = ctx.globalAlpha;
   ctx.globalAlpha = alpha * clamp(fade * lerp(0.9, 1.12, hover), 0, lerp(0.96, 1, hover));
@@ -31,10 +36,10 @@ export function paintParticle(ctx: Context, point: Particle, y: number, hover: n
     ctx.globalAlpha = alpha * clamp(fade * 0.32 * hover, 0, 0.42);
     ctx.drawImage(head, x - w / 2, y - h / 2, w, h);
   }
-  ctx.globalAlpha = alpha * clamp(fade * lerp(0.74, 0.95, hover), 0, lerp(0.86, 0.98, hover));
+  ctx.globalAlpha = alpha * clamp(fade * lerp(0.86, 0.95, hover), 0, lerp(0.86, 0.98, hover));
   ctx.fillStyle = tint(colors[direction].core);
   ctx.beginPath();
-  ctx.arc(x, y, Math.max(0.28, radius * lerp(0.16, 0.22, hover)), 0, Math.PI * 2);
+  ctx.arc(x, y, clamp(radius * 0.75, 1, 1.45), 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = alpha;
 }
