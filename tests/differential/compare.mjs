@@ -130,6 +130,8 @@ const frames = [
     })),
   })),
   { status: 'offline', rxBps: 0, txBps: 0, activePorts: [] },
+  { status: 'offline:NetworkInformationException', rxBps: 0, txBps: 0, activePorts: [],
+    displayName: 'Test adapter', enhanced: { requested: false, status: 'off', dataSource: 'standard' } },
 ];
 
 let hudChecks = 0;

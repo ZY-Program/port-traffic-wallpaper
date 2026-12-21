@@ -4,7 +4,7 @@ import type { ActivePort, EnhancedModeState, MetricsDataSource, PortConnection }
 type Row = Record<string, unknown>;
 
 export type Snapshot = {
-  status: 'online' | 'offline';
+  status: 'online' | 'offline' | `offline:${string}`;
   adapterName: string;
   targetRxBps: number;
   targetTxBps: number;
@@ -120,7 +120,8 @@ function enhanced(row: unknown, source: MetricsDataSource): EnhancedModeState {
 export function decodeMetrics(raw: unknown): Snapshot | null {
   if (!record(raw)) return null;
   const status = raw.status === undefined ? 'online' : raw.status;
-  if (status !== 'online' && status !== 'offline') return null;
+  if (status !== 'online' && status !== 'offline' &&
+      !(typeof status === 'string' && /^offline:[A-Za-z][A-Za-z0-9_]*Exception$/.test(status))) return null;
   const rx = number(raw.rxBps);
   const tx = number(raw.txBps);
   if (status === 'online' && (rx === undefined || tx === undefined)) return null;
@@ -129,7 +130,7 @@ export function decodeMetrics(raw: unknown): Snapshot | null {
   const source = raw.dataSource === 'etw' ? 'etw' : 'standard';
   const interval = number(raw.sampleIntervalMs) ?? 100;
   return {
-    status,
+    status: status as Snapshot['status'],
     adapterName: text(raw.displayName, text(raw.adapterId, 'NETWORK LINK')),
     targetRxBps: status === 'online' ? rx! : 0,
     targetTxBps: status === 'online' ? tx! : 0,

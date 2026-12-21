@@ -68,7 +68,7 @@ try {
         p.tcpConnections+p.udpEndpoints===p.connectionCount));
     }
     status = frames[0].status;
-    assert.ok(['online','offline'].includes(status));
+    assert.match(status, /^(online|offline(:[A-Za-z][A-Za-z0-9_]*Exception)?)$/);
     const next = await read(readers[0]);
     assert.ok(next.timestampMs >= frames[0].timestampMs);
     assert.ok((await (await request('/')).json()).latest.timestampMs >= next.timestampMs);

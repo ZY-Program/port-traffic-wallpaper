@@ -55,3 +55,16 @@ test('helper-reported offline preserves collector controls without exposing stal
   assert.equal(frame.targetRxBps, 0);
   assert.equal(frame.enhanced.requested, true);
 });
+
+test('adapter exceptions are valid offline frames and keep the helper controls available', () => {
+  const status = 'offline:NetworkInformationException';
+  const frame = decodeMetrics({ ...etw, status });
+  assert.ok(frame);
+  assert.equal(frame.status, status);
+  assert.equal(frame.enhanced.status, 'live');
+  assert.deepEqual(frame.activePorts, []);
+  assert.equal(frame.targetRxBps + frame.targetTxBps, 0);
+  for (const invalid of ['offline:', 'offline:network failure', 'online:Error']) {
+    assert.equal(decodeMetrics({ ...etw, status: invalid }), null);
+  }
+});
