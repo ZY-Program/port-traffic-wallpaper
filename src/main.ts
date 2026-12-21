@@ -83,7 +83,18 @@ function mount() {
   };
 }
 
-let dispose = mount();
-window.addEventListener('pagehide', () => dispose());
-window.addEventListener('pageshow', e => { if (e.persisted) dispose = mount(); });
-if (import.meta.hot) import.meta.hot.dispose(() => dispose());
+let mounted: (() => void) | undefined;
+function resume() { mounted ??= mount(); }
+function suspend() {
+  mounted?.();
+  mounted = undefined;
+}
+
+resume();
+window.addEventListener('pagehide', suspend);
+window.addEventListener('pageshow', resume);
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  window.removeEventListener('pagehide', suspend);
+  window.removeEventListener('pageshow', resume);
+  suspend();
+});

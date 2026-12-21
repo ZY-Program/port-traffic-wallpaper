@@ -103,6 +103,20 @@ await inBrowser(async (send, errors) => {
   await expectText('#status-label','OFFLINE');
   await expectText('#status-label','LIVE');
   assert.equal(await evaluate('testLink.count'),2);
+
+  for (const type of ['pagehide', 'pageshow']) {
+    for (let i=0; i<2; i++) {
+      await evaluate("window.dispatchEvent(new PageTransitionEvent('" + type + "',{persisted:true}))");
+    }
+    const expected = type === 'pagehide' ? 0 : 1;
+    for (const id of ['enhanced-control','port-detail']) {
+      assert.equal(await evaluate("document.querySelectorAll('#" + id + "').length"), expected);
+    }
+  }
+  await expectText('#status-label','LIVE');
+  await expectText('#enhanced-label','ETW LIVE');
+  assert.equal(await evaluate('testLink.count'),3);
+  assert.equal(await evaluate('typeof window.__firewallWallpaperDebug'), 'undefined');
   assert.deepEqual(errors, []);
 });
-console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, back, reconnect');
+console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, back, reconnect, resume');
