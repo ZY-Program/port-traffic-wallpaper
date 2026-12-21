@@ -13,7 +13,18 @@ export function initialState(currentView) {
 }
 
 export function recordingCanvas() {
+  const doc = {
+    created: 0,
+    createElement() {
+      this.created++;
+      const ctx = recordingCanvas();
+      return Object.assign(ctx.canvas, { getContext: () => ctx });
+    },
+  };
   return {
+    canvas: { ownerDocument: doc },
+    drawImage(...args) { this.images.push(args); },
+    arc() {}, translate() {}, scale() {}, fill() {},
     fills: [], images: [], boldLines: [], stack: [], globalAlpha: 1,
     save() { this.stack.push(this.globalAlpha); },
     restore() { this.globalAlpha = this.stack.pop(); },
