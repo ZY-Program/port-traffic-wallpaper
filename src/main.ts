@@ -1,32 +1,72 @@
 import './style.css';
+import { computeLayout } from './layout.ts';
 import { connectMetrics, createMetricsState, updateMetrics } from './metrics.ts';
 import { createHud } from './hud.ts';
-import { createTopView, portToLaneInView } from './ports.ts';
+import { Navigation } from './navigation.ts';
+import { Motion } from './motion.ts';
+import { drawFrame } from './renderer.ts';
 
-const url = new URLSearchParams(location.search).get('ws') ?? 'ws://127.0.0.1:17391/metrics';
-const canvas = document.querySelector('canvas')!;
-const ctx = canvas.getContext('2d')!;
-const view = createTopView();
-const hud = createHud();
-const state = createMetricsState();
-const changed = () => {
-  ctx.clearRect(0, 0, 1280, 640);
-  ctx.fillStyle = '#425068';
-  for (let lane = 0; lane < view.laneCount; lane++) ctx.fillRect(0, 20 * lane, 1280, 1);
-  ctx.fillStyle = '#00cdff';
-  for (const {port} of state.activePorts) {
-    const lane = portToLaneInView(port, view);
-    if (lane !== null) ctx.fillRect((port % 2048) / 2048 * 1276, 20 * lane + 3, 4, 14);
+function mount() {
+  const query = new URLSearchParams(location.search);
+  const url = query.get('ws') ?? 'ws://127.0.0.1:17391/metrics';
+  const canvas = document.querySelector('canvas')!;
+  const ctx = canvas.getContext('2d', {alpha:false})!;
+  const hud = createHud();
+  const motion = new Motion();
+  const nav = new Navigation(computeLayout(), motion);
+  const state = createMetricsState();
+  // Both HUD and emission cache by snapshot identity.
+  const changed = () => {};
+  const disconnect = connectMetrics(state, changed, url);
+  const events = new AbortController();
+  const options = {signal: events.signal};
+  function resize() {
+    nav.resize(computeLayout());
+    const {width, height, dpr} = nav.layout;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
   }
-};
-changed();
-const dispose = connectMetrics(state, changed, url);
-let last = performance.now();
-function frame(now: number) {
-  updateMetrics(state, Math.min(0.05, (now - last) / 1000), changed, now);
-  last = now;
-  hud(state, view, null);
-  requestAnimationFrame(frame);
+  resize();
+  window.addEventListener('resize', resize, options);
+  canvas.addEventListener('pointermove', e => nav.move(e.clientX, e.clientY), options);
+  canvas.addEventListener('pointerleave', () => nav.leave(), options);
+  canvas.addEventListener('click', e => {
+    nav.move(e.clientX, e.clientY);
+    nav.select(performance.now());
+  }, options);
+  window.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    nav.back(performance.now());
+  }, options);
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.repeat) nav.back(performance.now());
+  }, options);
+
+  let last = performance.now();
+  let request = requestAnimationFrame(frame);
+  function frame(now: number) {
+    const delta = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    last = now;
+    updateMetrics(state, delta, changed, now);
+    nav.tick(now, delta);
+    motion.step(delta, nav.layout, nav.target, state, !!nav.transition?.deferFlowMigration);
+    const { layout, currentView, laneWeights, hoverLane, transition, detailView } = nav;
+    drawFrame(ctx, {
+      layout, currentView, laneWeights, hoverLane, transition, detailView,
+      particles: motion.particles, portWaves: motion.portWaves,
+    }, now);
+    canvas.style.cursor = hoverLane === null ? 'default' : 'pointer';
+    hud(state, currentView, hoverLane);
+    request = requestAnimationFrame(frame);
+  }
+  return () => {
+    events.abort();
+    cancelAnimationFrame(request);
+    disconnect();
+  };
 }
-requestAnimationFrame(frame);
-window.addEventListener('pagehide', dispose, {once:true});
+
+let dispose = mount();
+window.addEventListener('pagehide', () => dispose());
+window.addEventListener('pageshow', e => { if (e.persisted) dispose = mount(); });
+if (import.meta.hot) import.meta.hot.dispose(() => dispose());
