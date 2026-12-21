@@ -14,9 +14,14 @@ for(let i=1;i<milestones.length;i++) ancestor(milestones[i-1],milestones[i]);
 // have remote-tracking branches only, or just main plus the reachable tags.
 const merges = git('log','--first-parent','--merges','--format=%H %P %s','HEAD').split('\n');
 const areas = ['metrics','canvas','motion','sampling','etw','detail','differential','acceptance','delivery','diagnostic'];
+const contrast = ['detail-source', 'light-balance', 'traffic-balance', 'contrast-check'];
+const baseline = sha('v1.0.0');
+ancestor(milestones[2], baseline);
+ancestor(baseline, 'HEAD');
 const authors = new Set();
+const contrastAuthors = new Set();
 const forks = new Map();
-for (const area of areas) {
+for (const area of [...areas, ...contrast]) {
   const record = merges.find(line => line.includes(' merge(' + area + '):'));
   assert.ok(record, 'Missing integration for ' + area);
   const [merge, main, topic] = record.split(' ');
@@ -33,11 +38,18 @@ for (const area of areas) {
   const names = new Set(git('log','--format=%an',range).split('\n'));
   assert.equal(names.size,1,area + ' has mixed ownership');
   const [author] = names;
-  authors.add(author);
+  if (contrast.includes(area)) {
+    assert.equal(base, baseline, area + ' must fork from the pre-contrast release');
+    assert.equal(git('rev-list', '--count', range), '1', area + ' must have one contribution');
+    contrastAuthors.add(author);
+  } else {
+    authors.add(author);
+  }
   forks.set(base,1+(forks.get(base) ?? 0));
   console.log([area, author, base.slice(0,7), topic.slice(0,7), merge.slice(0,7),
     git('rev-list','--count',range)].join(' | '));
 }
 assert.equal(authors.size,areas.length);
+assert.equal(contrastAuthors.size,contrast.length);
 assert.ok([...forks.values()].some(count => count > 1),'missing shared branch point');
-console.log('PASS | one MVP root, ordered milestones and ten integrated team branches');
+console.log('PASS | one MVP root, ordered milestones and ten original branches plus four single-commit contrast branches');

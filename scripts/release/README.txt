@@ -6,8 +6,11 @@ Netstat | Windows x64
 3. Hover to read a range. Click twice to drill down and once more for port details.
    Press Escape or right-click to go back. Blue moves right (RX), violet left (TX).
 
-Standard mode estimates rates from activity counts. ETW is optional. Enable it only
-on a trusted page. Windows asks for consent and the helper uses an additional local
+Standard mode estimates activity. ESTIMATED details show socket counts and mark
+unmeasured values with a dash. In ETW mode only measured packets start waves.
+IDLE indicates a bound port with no packets or process details in this sample.
+
+ETW is optional. Enable it only on a trusted page. Windows asks for consent and the helper uses an additional local
 port (17392). Disable ETW before stopping the helper. No external download is needed.
 
 To reuse settings copy your helper-config.json to helper/config/ before startup.
