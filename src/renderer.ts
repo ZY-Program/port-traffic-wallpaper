@@ -44,9 +44,11 @@ function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer
         paintWave(ctx, wave, rows[wave.lane], highlight(layer, wave));
       }
     } else {
+      // During zoom a CSS row no longer maps directly to device pixels.
+      const pixelRatio = layer.viewport ? 0 : layout.dpr;
       for (const point of particles) {
         if (point.viewId !== view.id || !rows[point.lane]) continue;
-        paintParticle(ctx, point, particleY(layout, layer, point), highlight(layer, point));
+        paintParticle(ctx, point, particleY(layout, layer, point), highlight(layer, point), pixelRatio);
       }
     }
   } finally {
