@@ -1,0 +1,7 @@
+{
+  "rxBps": 128000,
+  "txBps": 32000,
+  "activePorts": [
+    { "port": 443, "tcpConnections": 3, "udpEndpoints": 0, "connectionCount": 3 }
+  ]
+}
