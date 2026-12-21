@@ -1,3 +1,5 @@
+ConfigTests.Run();
+Console.WriteLine("Config and wire checks passed.");
 PortTests.Run();
 Console.WriteLine("Port checks passed.");
 AdapterTests.Run();

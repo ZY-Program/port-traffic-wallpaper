@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../helper/HelperConfig.cs" />
     <Compile Include="../../helper/Contracts.cs" />
     <Compile Include="../../helper/Sampling/*.cs" />
   </ItemGroup>

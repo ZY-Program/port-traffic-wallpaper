@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../config/helper-config.json" Link="config/helper-config.json" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.3" />
   </ItemGroup>
 </Project>
