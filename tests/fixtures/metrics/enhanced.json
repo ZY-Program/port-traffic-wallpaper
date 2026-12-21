@@ -1,0 +1,23 @@
+{
+  "timestampMs": 1,
+  "adapterId": "fixture",
+  "displayName": "Test link",
+  "status": "online",
+  "dataSource": "etw",
+  "rxBps": 2100,
+  "txBps": 72,
+  "sampleIntervalMs": 5000,
+  "enhanced": { "requested": true, "status": "live", "dataSource": "etw" },
+  "activePorts": [
+    { "port": 65535, "txBps": 72, "txPps": 1, "txAvgPacketBytes": 64 },
+    {
+      "port": 0, "rxBps": 2100, "rxPps": 3, "connectionCount": 1,
+      "connections": [
+        { "protocol": "TCP", "processName": "Test", "pid": 7,
+          "localAddress": "192.0.2.10", "localPort": 0,
+          "remoteAddress": "192.0.2.1", "remotePort": 443,
+          "state": "active", "rxBps": 2100, "rxPps": 3 }
+      ]
+    }
+  ]
+}
