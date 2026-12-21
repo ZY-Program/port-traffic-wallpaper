@@ -1,0 +1,41 @@
+name: Netstat
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: npm ci --no-audit --no-fund
+      - name: Test and verify the unpacked Windows release
+        shell: pwsh
+        run: |
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          if (Test-Path -LiteralPath $chrome) { $env:NETSTAT_BROWSER = $chrome }
+          ./scripts/verify.ps1
+          if (git status --porcelain) { throw 'The build changed the checkout.' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-browser-checks
+          path: artifacts/browser/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-netstat-win-x64
+          path: artifacts/releases/
+          if-no-files-found: error
