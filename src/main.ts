@@ -69,7 +69,7 @@ function mount() {
     }, now);
     canvas.style.cursor = hoverLane === null ? 'default' : 'pointer';
     hud(state, currentView, hoverLane);
-    details.update(state.activePorts, detailView?.port ?? null, nav.visibility(now));
+    details.update(state, detailView?.port ?? null, nav.visibility(now));
     enhanced.update(state.enhanced);
     request = requestAnimationFrame(frame);
   }

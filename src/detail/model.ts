@@ -1,4 +1,4 @@
-import type { ActivePort, PortConnection } from '../types.ts';
+import type { ActivePort, MetricsDataSource, PortConnection } from '../types.ts';
 
 // Rates in helper snapshots are bytes and packets per second, not bits.
 export function formatRate(rate: number) {
@@ -62,4 +62,32 @@ export function groupByProcess(port: ActivePort): ProcessGroup[] {
   // Only sort arrays owned by this projection, never the shared snapshot.
   for (const group of groups.values()) group.connections.sort(busiestFirst);
   return [...groups.values()].sort(busiestFirst);
+}
+
+export type DetailSource = MetricsDataSource | 'offline';
+
+// The standard sampler knows socket counts, but cannot measure a particular port.
+export function describePort(source: DetailSource, port?: ActivePort) {
+  const measured = source === 'etw';
+  const offline = source === 'offline';
+  const groups = measured && port ? groupByProcess(port) : [];
+  const label = offline ? 'PORT · OFFLINE' : measured ? 'PORT · ETW' : 'PORT · ESTIMATED';
+  const metrics = [
+    ['RX', measured ? formatBytes(port?.rxBps ?? 0) : '—'],
+    ['TX', measured ? formatBytes(port?.txBps ?? 0) : '—'],
+    ['RX PPS', measured ? formatRate(port?.rxPps ?? 0) : '—'],
+    ['TX PPS', measured ? formatRate(port?.txPps ?? 0) : '—'],
+    ['TCP', offline ? '—' : port?.tcpConnections ?? 0],
+    ['UDP', offline ? '—' : port?.udpEndpoints ?? 0],
+    ['PROC', measured ? groups.length : '—'],
+  ] as const;
+
+  let empty = 'NO CONNECTION DETAILS';
+  if (offline) empty = 'WAITING FOR NETWORK DATA';
+  else if (!measured) empty = 'ENABLE ETW FOR PORT RATES AND PROCESSES';
+  else if (!port) empty = 'NO CURRENT ACTIVITY';
+  else if (port.connectionCount > 0 && !port.rxBps && !port.txBps && !port.rxPps && !port.txPps) {
+    empty = 'IDLE · NO PACKETS IN THIS SAMPLE';
+  }
+  return { label, metrics, groups, empty };
 }
