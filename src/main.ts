@@ -6,11 +6,17 @@ import { Navigation } from './navigation.ts';
 import { Motion } from './motion.ts';
 import { drawFrame } from './renderer.ts';
 
+import { attachEnhanced } from './enhanced/switch.ts';
+import { attachDetails } from './detail/panel.ts';
+
 function mount() {
   const query = new URLSearchParams(location.search);
   const url = query.get('ws') ?? 'ws://127.0.0.1:17391/metrics';
   const canvas = document.querySelector('canvas')!;
   const ctx = canvas.getContext('2d', {alpha:false})!;
+  const root = document.getElementById('app')!;
+  const enhanced = attachEnhanced(root, url);
+  const details = attachDetails(root);
   const hud = createHud();
   const motion = new Motion();
   const nav = new Navigation(computeLayout(), motion);
@@ -57,12 +63,16 @@ function mount() {
     }, now);
     canvas.style.cursor = hoverLane === null ? 'default' : 'pointer';
     hud(state, currentView, hoverLane);
+    details.update(state.activePorts, detailView?.port ?? null, nav.visibility(now));
+    enhanced.update(state.enhanced);
     request = requestAnimationFrame(frame);
   }
   return () => {
     events.abort();
     cancelAnimationFrame(request);
     disconnect();
+    details.dispose();
+    enhanced.dispose();
   };
 }
 
