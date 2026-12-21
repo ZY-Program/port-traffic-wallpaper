@@ -121,3 +121,60 @@ export function detailWaves() {
   }
   return {rx:scan(131, true), tx:scan(186, false)};
 }
+
+// One 64-byte packet in each direction for 100 ms, followed by silence.
+// Keep the clock and speed jitter local to this page.
+export function sparkFixture() {
+  let socket, now = 0;
+  const frames = [];
+  Math.random = () => 0.5;
+  Object.defineProperty(performance, 'now', {value: () => now});
+  window.requestAnimationFrame = fn => frames.push(fn);
+  window.fetch = async () => { throw new Error('Unexpected HTTP request'); };
+  window.WebSocket = class {
+    constructor() { socket = this; }
+    close() {}
+  };
+
+  window.sampleSparks = () => {
+    const ctx = document.querySelector('canvas').getContext('2d');
+    function advance(packet) {
+      const bps = packet ? 640 : 0;
+      socket.onmessage({data:JSON.stringify({
+        dataSource:'etw', rxBps:bps, txBps:bps,
+        activePorts:packet ? [{port:1024, rxBps:bps, txBps:bps, rxPps:10, txPps:10}] : [],
+      })});
+      for (let i=0; i<2; i++) {
+        now += 50;
+        frames.splice(0).forEach(fn => fn(now));
+      }
+    }
+
+    // 2× backing pixels. Scan the first lane at opposite ends of the canvas.
+    function profile(rx) {
+      const width = 400, height = 50;
+      const x = rx ? 0 : ctx.canvas.width - width;
+      const pixels = ctx.getImageData(x, 80, width, height).data;
+      const rows = Array(height).fill(0);
+      let peak = 0, head = 0;
+      for (let i=0; i<pixels.length; i+=4) {
+        const r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+        const light = rx ? Math.min(g,b)-r : Math.min(r,b)-g;
+        const y = Math.floor(i / 4 / width);
+        rows[y] = Math.max(rows[y], light);
+        if (light > peak) {
+          peak = light;
+          head = x + (i / 4) % width;
+        }
+      }
+      return {peak, head, height:rows.filter(value => value >= peak / 2).length};
+    }
+
+    function sample() {
+      advance(false);
+      return {rx:profile(true), tx:profile(false)};
+    }
+    advance(true);
+    return [sample(), sample()]; // 200 ms and 300 ms
+  };
+}
