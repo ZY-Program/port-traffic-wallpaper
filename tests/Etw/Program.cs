@@ -61,3 +61,62 @@ Require(window.Collect(MetricsPayload.Offline(9, "offline"), addresses, 1, 10110
     "offline clears prior flows and drains pending window");
 Require(window.Collect(online, addresses, 1, 10120).ActivePorts.Single() == table, "offline counts never replay");
 Console.WriteLine("Window accounting, idle retention and offline recovery passed.");
+
+static void Throws<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new Exception($"expected {typeof(T).Name}");
+}
+
+using var cancel = new CancellationTokenSource();
+var fake = new FakePump();
+using (var meter = new EtwMeter(_ => fake))
+{
+    meter.Start(cancel.Token);
+    Throws<InvalidOperationException>(() => meter.Start(cancel.Token));
+    cancel.Cancel();
+    meter.Dispose();
+    Require(fake.Stops == 1, "cancel and multiple disposals stop only the owned pump once");
+    Throws<ObjectDisposedException>(() => meter.Enrich(online, 1));
+}
+
+using (var meter = new EtwMeter(_ => throw new Exception("unexpected start")))
+    Throws<OperationCanceledException>(() => meter.Start(cancel.Token));
+
+using (var meter = new EtwMeter(_ => throw new UnauthorizedAccessException()))
+    Throws<UnauthorizedAccessException>(() => meter.Start(default));
+
+var failed = new FakePump { Fail = true };
+using (var meter = new EtwMeter(_ => failed))
+{
+    meter.Start(default);
+    var offline = MetricsPayload.Offline(0, "test");
+    Require(SpinWait.SpinUntil(() =>
+    {
+        try { meter.Enrich(offline, 1); }
+        catch (InvalidOperationException ex) when (ex.InnerException is IOException) { return true; }
+        return false;
+    }, TimeSpan.FromSeconds(3)), "unexpected processing failures must reach the host");
+    Require(failed.Stops == 1, "interrupted worker released");
+}
+Console.WriteLine("Session ownership, start failure, cancellation and interruption passed.");
+
+sealed class FakePump : IEventPump
+{
+    public bool Fail { get; init; }
+    public int Stops { get; private set; }
+    private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Process()
+    {
+        if (Fail) throw new IOException("fake stream closed");
+        stopped.Task.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    public void Dispose()
+    {
+        Stops++;
+        stopped.TrySetResult();
+    }
+}
