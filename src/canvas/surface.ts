@@ -30,6 +30,18 @@ export function clipTo(ctx: Context, { x, y, width, height }: Rect) {
   ctx.clip();
 }
 
+export function mapViewport(ctx: Context, layout: Layout, rect: Rect) {
+  clipTo(ctx, rect);
+  const sx = rect.width / layout.pipeWidth;
+  const sy = rect.height / layout.pipeHeight;
+  ctx.transform(sx, 0, 0, sy, rect.x - layout.left * sx, rect.y - layout.top * sy);
+}
+
+export function outline(ctx: Context, area: Rect, strength: number) {
+  rule(ctx, area.x, area.width, area.y, strength);
+  rule(ctx, area.x, area.width, area.y + area.height, strength);
+}
+
 function rule(ctx: Context, left: number, width: number, y: number, strength: number) {
   const lineY = Math.round(y) + 0.5;
   ctx.beginPath();

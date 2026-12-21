@@ -1,36 +1,52 @@
-import { clipTo, paintBackground, pipes } from './canvas/surface.ts';
+import { clipTo, mapViewport, outline, paintBackground, pipes } from './canvas/surface.ts';
 import { paintParticle, paintWave } from './canvas/light.ts';
-import { computeLaneRects, pipeAreaRect } from './layout.ts';
+import { planScene, type Layer, type ViewState } from './canvas/scene.ts';
+import { pipeAreaRect } from './layout.ts';
 import { usesPortWaves } from './ports.ts';
-import type { LaneRect, Layout, Particle, PortView, PortWave } from './types.ts';
+import type { Layout, Particle, PortWave } from './types.ts';
 
-export type RenderState = {
-  layout: Layout;
-  currentView: PortView;
-  laneWeights: number[];
-  hoverLane: number | null;
+export type RenderState = ViewState & {
   particles: readonly Particle[];
   portWaves: readonly PortWave[];
 };
 
-function traffic(ctx: CanvasRenderingContext2D, state: RenderState, rows: LaneRect[]) {
-  const { currentView, layout, particles, portWaves, hoverLane } = state;
+function highlight(layer: Layer, flow: Particle | PortWave) {
+  if (layer.flow === 'migrating') {
+    return flow.transitionSourceHoverAmount * (1 - (layer.progress ?? 0));
+  }
+  if (layer.focus !== flow.lane) return 0;
+  return layer.flow === 'deferred' ? 1 : layer.strength;
+}
+
+function particleY(layout: Layout, layer: Layer, point: Particle) {
+  const row = layer.rows[point.lane];
+  const inset = Math.min(2, Math.max(0.35, row.height * 0.08));
+  const y = row.y + inset + point.portT * Math.max(1, row.height - inset * 2);
+  if (point.transitionFromY === null || layer.progress === undefined) return y;
+
+  // Interpolate in screen space, then undo the layer's pending transform.
+  const screenY = point.transitionFromY + (y - point.transitionFromY) * layer.progress;
+  const viewport = layer.viewport;
+  return viewport ? layout.top + (screenY - viewport.y) * layout.pipeHeight / viewport.height : screenY;
+}
+
+function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer) {
+  if (layer.flow === 'hidden') return;
+  const { layout, particles, portWaves } = state;
+  const { view, rows } = layer;
   ctx.save();
   try {
     clipTo(ctx, pipeAreaRect(layout));
     ctx.globalCompositeOperation = 'screen';
-    if (usesPortWaves(currentView)) {
+    if (usesPortWaves(view)) {
       for (const wave of portWaves) {
-        if (wave.viewId !== currentView.id || !rows[wave.lane]) continue;
-        paintWave(ctx, wave, rows[wave.lane], wave.lane === hoverLane ? 1 : 0);
+        if (wave.viewId !== view.id || !rows[wave.lane] || wave.port === layer.hiddenPort) continue;
+        paintWave(ctx, wave, rows[wave.lane], highlight(layer, wave));
       }
     } else {
       for (const point of particles) {
-        const row = rows[point.lane];
-        if (point.viewId !== currentView.id || !row) continue;
-        const inset = Math.min(2, Math.max(0.35, row.height * 0.08));
-        const y = row.y + inset + point.portT * Math.max(1, row.height - inset * 2);
-        paintParticle(ctx, point, y, point.lane === hoverLane ? 1 : 0);
+        if (point.viewId !== view.id || !rows[point.lane]) continue;
+        paintParticle(ctx, point, particleY(layout, layer, point), highlight(layer, point));
       }
     }
   } finally {
@@ -38,15 +54,31 @@ function traffic(ctx: CanvasRenderingContext2D, state: RenderState, rows: LaneRe
   }
 }
 
-export function drawFrame(ctx: CanvasRenderingContext2D, state: RenderState) {
-  const { layout, currentView, laneWeights, hoverLane } = state;
-  const rows = computeLaneRects(layout, currentView, laneWeights);
+function paintLayer(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer) {
+  const { viewport, rows, alpha, focus, strength } = layer;
+  if (alpha <= 0 || (viewport && (viewport.width <= 0 || viewport.height <= 0))) return;
+  ctx.save();
+  try {
+    if (viewport) mapViewport(ctx, state.layout, viewport);
+    ctx.globalAlpha *= alpha;
+    pipes(ctx, state.layout, rows, focus, strength, () => traffic(ctx, state, layer));
+  } finally {
+    ctx.restore();
+  }
+}
+
+export function drawFrame(ctx: CanvasRenderingContext2D, state: RenderState, now = performance.now()) {
+  const { layout } = state;
+  const scene = planScene(state, now);
   ctx.save();
   try {
     ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
     paintBackground(ctx, layout);
-    pipes(ctx, layout, rows, hoverLane, 1, () => traffic(ctx, state, rows));
-    return rows;
+    if (layout.pipeWidth > 0 && layout.pipeHeight > 0) {
+      for (const layer of scene.layers) paintLayer(ctx, state, layer);
+      if (scene.outline) outline(ctx, scene.outline.area, scene.outline.strength);
+    }
+    return scene.rows;
   } finally {
     ctx.restore();
   }
