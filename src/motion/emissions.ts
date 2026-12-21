@@ -1,10 +1,13 @@
 import {
   ACTIVITY_THRESHOLD_BPS,
+  MAX_PARTICLES,
+  MAX_PORT_WAVES,
   MAX_SPAWNS_PER_DIRECTION_FRAME,
   MAX_SPAWNS_PER_PORT_FRAME,
+  PARTICLE_SPEED_SCALE,
 } from '../constants.ts';
 import { clamp, seededFraction } from '../math.ts';
-import { portToLaneInView } from '../ports.ts';
+import { portToLaneInView, usesPortWaves } from '../ports.ts';
 import type { ActivePort, Direction, MetricsDataSource, PortView } from '../types.ts';
 
 export type MotionInput = {
@@ -21,11 +24,16 @@ export type MotionInput = {
   adaptivePortPps: number;
 };
 
-type Clock = { row: ActivePort; rx: number; tx: number };
+type Phase = { credit: number; active: boolean; share: number };
+type Clock = { row: ActivePort; lane: number; rx: Phase; tx: Phase };
 type Spawn = (port: ActivePort, direction: Direction, level: number, count: number) => void;
 
 export function logLevel(value: number, scale: number) {
   return clamp(Math.log1p(Math.max(0, value)) / Math.log1p(Math.max(1, scale)), 0, 1);
+}
+
+export function travelSpeed(level: number) {
+  return (90 + level * 760) * PARTICLE_SPEED_SCALE;
 }
 
 function linkActive(state: MotionInput, direction: Direction) {
@@ -35,6 +43,18 @@ function linkActive(state: MotionInput, direction: Direction) {
   return target !== 0 && smoothed >= ACTIVITY_THRESHOLD_BPS;
 }
 
+function phase(port: number, direction: Direction): Phase {
+  return { credit: seededFraction(port, direction), active: false, share: 1 };
+}
+
+// Bound sockets tell us where traffic might be, never how many packets crossed.
+// Several listeners for the same UDP port still represent a single candidate.
+function estimateWeight(row: ActivePort) {
+  if (!row.connectionCount) return 0;
+  const tcp = row.tcpConnections ?? row.connectionCount;
+  return tcp > 0 ? 1 + 0.25 * Math.log2(Math.min(tcp, 8)) : 0.7;
+}
+
 // One clock per visible port. Each direction has its own phase and frame budget.
 export class Emissions {
   private clocks = new Map<number, Clock>();
@@ -42,6 +62,7 @@ export class Emissions {
   private rows?: readonly ActivePort[];
   private viewId?: string;
   private source?: MetricsDataSource;
+  private fieldWeight = { rx: 0, tx: 0 };
   private cursor = { rx: 0, tx: 0 };
 
   reset() {
@@ -52,7 +73,6 @@ export class Emissions {
   }
 
   private refresh(view: PortView, rows: readonly ActivePort[]) {
-    // The metrics boundary publishes a new array for each sample.
     if (this.viewId === view.id && this.rows === rows) return;
     this.rows = rows;
     this.viewId = view.id;
@@ -60,58 +80,90 @@ export class Emissions {
     const next = new Map<number, Clock>();
     for (const row of rows) {
       const port = row.port;
-      if (portToLaneInView(port, view) === null || next.has(port)) continue;
-      const clock = this.clocks.get(port) ?? {
-        row, rx: seededFraction(port, 'rx'), tx: seededFraction(port, 'tx'),
-      };
+      const lane = portToLaneInView(port, view);
+      if (lane === null || next.has(port)) continue;
+      const clock = this.clocks.get(port) ?? { row, lane, rx: phase(port, 'rx'), tx: phase(port, 'tx') };
       clock.row = row;
+      clock.lane = lane;
       next.set(port, clock);
       this.visible.push(clock);
     }
     this.clocks = next;
+    this.balance(view, 'rx');
+    this.balance(view, 'tx');
   }
 
-  step(delta: number, view: PortView, state: MotionInput, spawn: Spawn) {
+  // Recompute only on a new sample or zoom. Compress crowded lanes first, then
+  // the visible field. Idle ETW bindings never dilute a real packet's share.
+  private balance(view: PortView, direction: Direction) {
+    const measured = this.source === 'etw';
+    const weights = new Float64Array(view.laneCount);
+    for (const clock of this.visible) {
+      const row = clock.row;
+      const packets = direction === 'rx' ? row.rxPps : row.txPps;
+      const weight = measured ? Number(packets > 0) : estimateWeight(row);
+      clock[direction].share = weight;
+      weights[clock.lane] += weight;
+    }
+    const laneLimit = measured ? 5 : 12;
+    const fieldLimit = measured ? (usesPortWaves(view) ? 6 : 14) : 36;
+    let total = 0;
+    for (const weight of weights) total += Math.min(weight, laneLimit);
+    this.fieldWeight[direction] = Math.min(total, fieldLimit);
+    const scale = fieldLimit / Math.max(fieldLimit, total);
+    for (const clock of this.visible) {
+      clock[direction].share *= scale * laneLimit / Math.max(laneLimit, weights[clock.lane]);
+    }
+  }
+
+  step(delta: number, view: PortView, state: MotionInput, spawn: Spawn, pipeWidth = 0) {
     if (!state.connected || this.source !== state.dataSource) this.reset();
     if (!state.connected || delta <= 0) return;
     this.source = state.dataSource;
     this.refresh(view, state.activePorts);
-    this.schedule('rx', delta, state, spawn);
-    this.schedule('tx', delta, state, spawn);
+    // Steady occupancy is emission rate times travel time. Budget 42% of
+    // the pool per direction, reserving the rest for bursts and speed jitter.
+    const limit = usesPortWaves(view) ? MAX_PORT_WAVES : MAX_PARTICLES;
+    const capacityPerPixel = limit * 0.42 / (pipeWidth + 80);
+    this.schedule('rx', delta, state, spawn, capacityPerPixel);
+    this.schedule('tx', delta, state, spawn, capacityPerPixel);
   }
 
-  private schedule(direction: Direction, delta: number, state: MotionInput, spawn: Spawn) {
+  private schedule(direction: Direction, delta: number, state: MotionInput, spawn: Spawn, capacityPerPixel: number) {
     const size = this.visible.length;
     if (!size) return;
     const etw = state.dataSource === 'etw';
     const rx = direction === 'rx';
     const linkLevel = rx ? state.rxLevel : state.txLevel;
-    const linkRate = linkActive(state, direction) ? 0.22 + linkLevel * 3.8 : 0;
+    const linkRate = linkActive(state, direction) ? 0.25 + linkLevel * 1.95 : 0;
 
+    const space = capacityPerPixel / Math.max(1, this.fieldWeight[direction]);
     const start = this.cursor[direction] % size;
     let budget = MAX_SPAWNS_PER_DIRECTION_FRAME;
     for (let offset = 0; offset < size; offset++) {
       const index = (start + offset) % size;
       const clock = this.visible[index];
       const port = clock.row;
-      const pps = rx ? port.rxPps : port.txPps;
-      const rate = etw
-        ? (pps > 0 ? 0.32 + 9.4 * logLevel(pps, state.adaptivePortPps) : 0)
-        : linkRate * clamp(port.connectionCount, 1, 8);
-
-      if (rate === 0) {
-        // Drop pending work immediately, even if other ports still have traffic.
-        if (clock[direction] >= 1) clock[direction] = seededFraction(port.port, direction);
+      const timer = clock[direction];
+      if (!timer.share || (!etw && !linkRate)) {
+        if (timer.credit >= 1) timer.credit = seededFraction(port.port, direction);
+        timer.active = false;
         continue;
       }
-      const due = clock[direction] + rate * delta;
-      const count = Math.min(budget, MAX_SPAWNS_PER_PORT_FRAME, Math.floor(due));
-      // Retain at most one pending emission. Resume at the first unserved port.
-      clock[direction] = Math.min(1, due - count);
-      if (!count) continue;
+      // A short, isolated ETW burst may last only one snapshot. Give it an
+      // immediate leading pulse. In a crowd keep the staggered port phases.
+      if (etw && !timer.active && timer.share === 1) timer.credit = 1;
+      timer.active = true;
       const level = etw
         ? logLevel(rx ? port.rxBps : port.txBps, state.adaptivePortBps)
         : linkLevel;
+      const pps = rx ? port.rxPps : port.txPps;
+      const requested = etw ? 2 + 9 * logLevel(pps, state.adaptivePortPps) : linkRate;
+      const rate = timer.share * Math.min(requested, space * travelSpeed(level));
+      const due = timer.credit + rate * delta;
+      const count = Math.min(budget, MAX_SPAWNS_PER_PORT_FRAME, Math.floor(due));
+      timer.credit = Math.min(1, due - count);
+      if (!count) continue;
       spawn(port, direction, level, count);
       budget -= count;
       this.cursor[direction] = index + 1;
