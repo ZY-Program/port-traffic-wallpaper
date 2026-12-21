@@ -62,3 +62,56 @@ test('saturated frames retain at most 1800 dots or 512 waves', () => {
     assert.ok(flights.every(f => f.port >= view.start && f.port <= view.end));
   }
 });
+
+test('zoom preserves a flight through group, wave and detail and back to a particle', () => {
+  const motion = new Motion(() => 0.5);
+  const group = createPortView(0, 2047, 32, 64, 1);
+  const state = { ...sample, activePorts: [port, { ...port, port: 81 }, { ...port, port: 2048 }] };
+  motion.step(0.05, layout, top, state, false);
+  const original = motion.particles.find(p => p.port === 80);
+  const { age, x, speed, life, intensity, trail, radius } = original;
+  motion.migrate(group, [{ y: 40, height: 50 }], true, 0);
+  assert.ok(motion.particles.every(p => p.port !== 2048));
+  assert.equal(original.lane, 1);
+  assert.equal(original.portT, 16 / 63);
+  assert.equal(original.transitionFromY, 42 + 80 / 2047 * 46);
+  assert.equal(original.transitionSourceHoverAmount, 1);
+  motion.clearHints();
+  assert.equal(original.transitionFromY, null);
+  assert.equal(original.transitionSourceHoverAmount, 0);
+
+  motion.migrate(leaf, [], true, 1);
+  assert.equal(motion.particles.length, 0);
+  assert.ok(motion.portWaves.includes(original));
+  assert.equal(original.lane, 16);
+  assert.equal(original.transitionSourceHoverAmount, 1);
+  assert.equal(original.length, trail);
+  motion.migrate(detail, [], true, 16);
+  assert.ok(motion.portWaves.every(w => w.port === 80 && w.lane === 0));
+  assert.equal(original.viewId, '3:80-80');
+  motion.migrate(leaf, [], false, null);
+  motion.migrate(group, [], false, null);
+  assert.equal(motion.portWaves.length, 0);
+  assert.ok(motion.particles.includes(original));
+  assert.equal(original.viewId, '1:0-2047');
+  assert.equal(original.transitionFromY, null);
+  assert.equal(original.transitionSourceHoverAmount, 0);
+  assert.deepEqual([original.age, original.x, original.speed, original.life, original.intensity,
+    original.trail, original.radius], [age, x, speed, life, intensity, trail, radius]);
+});
+
+test('migration trims overflow immediately and reused flights forget the old hover', () => {
+  const motion = new Motion(() => 0.5);
+  const rows = Array.from({ length: 64 }, (_, n) => ({ ...port, port: n + 64 }));
+  const state = { ...sample, activePorts: rows };
+  for (let i = 0; i < 10; i++) motion.step(0.05, layout, top, state, false);
+  assert.ok(motion.particles.length > 512);
+  motion.migrate(leaf, [], false, 0);
+  assert.equal(motion.portWaves.length, 512);
+  assert.ok(motion.portWaves.every(w => w.transitionSourceHoverAmount === 1));
+  motion.step(5, layout, leaf, state, true);
+  assert.equal(motion.portWaves.length, 0);
+  motion.step(0.05, layout, leaf, state, false);
+  assert.ok(motion.portWaves.length > 0);
+  assert.ok(motion.portWaves.every(w => w.transitionSourceHoverAmount === 0));
+});

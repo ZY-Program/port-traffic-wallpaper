@@ -2,7 +2,7 @@ import { MAX_PARTICLES, MAX_PORT_WAVES, PARTICLE_SPEED_SCALE } from './constants
 import { clamp } from './math.ts';
 import { Emissions, logLevel, type MotionInput } from './motion/emissions.ts';
 import { portToLaneInView, usesPortWaves } from './ports.ts';
-import type { ActivePort, Direction, Layout, Particle, PortView, PortWave } from './types.ts';
+import type { ActivePort, Direction, LaneRect, Layout, Particle, PortView, PortWave } from './types.ts';
 
 export type { MotionInput } from './motion/emissions.ts';
 
@@ -22,6 +22,14 @@ function position(flight: Flight, view: PortView, lane: number) {
   flight.lane = lane;
   const offset = flight.port - view.start - lane * view.portsPerLane;
   flight.portT = usesPortWaves(view) ? 0.5 : offset / (view.portsPerLane - 1);
+}
+
+function sourceY(flight: Flight, rect: LaneRect | undefined, wave: boolean) {
+  if (!rect) return null;
+  if (wave) return rect.y + rect.height / 2;
+  // Match the inset used to draw the source lane before zooming.
+  const inset = clamp(rect.height * 0.08, 0.35, 2);
+  return rect.y + inset + flight.portT * Math.max(1, rect.height - 2 * inset);
 }
 
 export class Motion {
@@ -50,6 +58,41 @@ export class Motion {
     }
     this.advance(this.dots, MAX_PARTICLES, delta, layout);
     this.advance(this.waves, MAX_PORT_WAVES, delta, layout);
+  }
+
+  migrate(to: PortView, sourceRects: LaneRect[], preserveY: boolean, sourceHoverLane: number | null) {
+    const asWaves = usesPortWaves(to);
+    const destination = asWaves ? this.waves : this.dots;
+    const limit = asWaves ? MAX_PORT_WAVES : MAX_PARTICLES;
+    // Visit the destination first to avoid visiting converted flights twice.
+    for (const source of [destination, asWaves ? this.dots : this.waves]) {
+      let write = source === destination ? 0 : destination.length;
+      for (const flight of source) {
+        const lane = portToLaneInView(flight.port, to);
+        if (lane === null) {
+          this.recycle(flight);
+          continue;
+        }
+        flight.transitionFromY = preserveY && !asWaves
+          ? sourceY(flight, sourceRects[flight.lane], source === this.waves) : null;
+        flight.transitionSourceHoverAmount = flight.lane === sourceHoverLane ? 1 : 0;
+        position(flight, to, lane);
+        destination[write++] = flight;
+      }
+      destination.length = write;
+      if (source !== destination) source.length = 0;
+    }
+    if (destination.length > limit) {
+      for (const flight of destination.splice(0, destination.length - limit)) this.recycle(flight);
+    }
+  }
+
+  clearHints() {
+    for (const flight of this.dots) {
+      flight.transitionFromY = null;
+      flight.transitionSourceHoverAmount = 0;
+    }
+    for (const flight of this.waves) flight.transitionSourceHoverAmount = 0;
   }
 
   private emit(
