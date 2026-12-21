@@ -6,7 +6,8 @@
     <title>Netstat</title>
   </head>
   <body>
-    <div id="app"><canvas id="port-flow" width="1280" height="640" aria-label="Local port traffic"></canvas>
+    <div id="app">
+      <canvas id="port-flow" width="1280" height="640" aria-label="Local port traffic"></canvas>
       <div id="hud" aria-live="polite">
         <div class="status">
           <span id="status-dot" class="dot"></span>
@@ -22,9 +23,7 @@
           <span id="hover-range">HOVER --</span>
         </div>
       </div>
-
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
-

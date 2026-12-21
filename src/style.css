@@ -21,6 +21,8 @@ canvas {
   inset: 0;
   display: block;
   touch-action: none;
+  width: 100%;
+  height: 100%;
 }
 
 #hud {
@@ -95,6 +97,21 @@ canvas {
   box-shadow: 0 0 16px rgba(96, 213, 255, 0.9);
 }
 
-canvas{width:100%;height:100%} #rx-rate{color:#7ae5ff} #tx-rate{color:#deb0ff}
-@media (max-width:920px){#hud{grid-template-columns:auto auto;gap:4px 12px;bottom:6px;padding-block:3px}}
-@media (max-width:580px){#hud{grid-template-columns:1fr;gap:3px}#adapter{max-width:45vw}}
+#rx-rate { color: #7ae5ff; }
+#tx-rate { color: #deb0ff; }
+
+@media (max-width: 920px) {
+  #hud {
+    grid-template-columns: auto auto;
+    gap: 4px 12px;
+    bottom: 6px;
+    padding-block: 3px;
+  }
+}
+@media (max-width: 580px) {
+  #hud {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  #adapter { max-width: 45vw; }
+}
