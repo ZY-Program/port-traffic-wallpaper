@@ -10,8 +10,7 @@ internal sealed class CollectorProcess(HelperConfig config)
     public async Task RunAsync(Action<MetricsPayload> accept, CancellationToken token)
     {
         var id = Guid.NewGuid().ToString("N");
-        using var pipe = new NamedPipeServerStream("Netstat-" + id, PipeDirection.InOut, 1,
-            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var pipe = CreatePipe(id);
         token.ThrowIfCancellationRequested();
         using var child = Process.Start(Launch(id))
             ?? throw new InvalidOperationException("Cannot start the collector.");
@@ -20,12 +19,35 @@ internal sealed class CollectorProcess(HelperConfig config)
         try
         {
             var connected = pipe.WaitForConnectionAsync(lifetime.Token);
-            if (await Task.WhenAny(connected, exited) == exited)
-                throw new IOException("Collector exited before connecting.");
-            await connected.WaitAsync(TimeSpan.FromSeconds(12), token);
+            await WaitForOwnerAsync(connected, exited, TimeSpan.FromSeconds(12), token);
             await ReadFramesAsync(pipe, accept, Math.Max(1800, config.SampleIntervalMs * 2 + 500), token);
         }
         finally { lifetime.Cancel(); }
+    }
+
+    internal static NamedPipeServerStream CreatePipe(string id)
+    {
+        var name = "Netstat-" + id;
+        if (!OperatingSystem.IsWindows())
+            return new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+        // CurrentUserOnly compares elevation as well. Allow the same SID on either side of UAC.
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new PipeSecurity();
+        security.SetAccessRuleProtection(true, false);
+        security.AddAccessRule(new PipeAccessRule(identity.User!, PipeAccessRights.FullControl,
+            System.Security.AccessControl.AccessControlType.Allow));
+        return NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, security);
+    }
+
+    internal static async Task WaitForOwnerAsync(Task connected, Task exited, TimeSpan timeout, CancellationToken token)
+    {
+        var completed = await Task.WhenAny(connected, exited).WaitAsync(timeout, token);
+        token.ThrowIfCancellationRequested();
+        if (completed == exited) throw new IOException("Collector exited before connecting.");
+        await connected;
     }
 
     private ProcessStartInfo Launch(string id)

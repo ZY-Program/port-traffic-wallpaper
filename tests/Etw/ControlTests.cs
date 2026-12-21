@@ -55,12 +55,24 @@ internal static class ControlTests
         Require(worker.Start().Status == "unavailable", "never chain launches");
 
         using var cts = new CancellationTokenSource(5000);
+        var never = Task.Delay(Timeout.Infinite, cts.Token);
+        try
+        {
+            await CollectorProcess.WaitForOwnerAsync(never, never, TimeSpan.FromMilliseconds(50), cts.Token);
+            throw new Exception("unbounded handshake");
+        }
+        catch (TimeoutException) { }
+        try
+        {
+            await CollectorProcess.WaitForOwnerAsync(never, Task.CompletedTask, TimeSpan.FromSeconds(1), cts.Token);
+            throw new Exception("ignored early exit");
+        }
+        catch (IOException) { }
         var id = Guid.NewGuid().ToString("N");
-        using var server = new NamedPipeServerStream("Netstat-" + id, PipeDirection.InOut, 1,
-            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var server = CollectorProcess.CreatePipe(id);
         var waiting = server.WaitForConnectionAsync(cts.Token);
         using var link = (await OwnerLink.ConnectAsync(["--owner-pipe", id], true, cts.Token))!;
-        await waiting;
+        await CollectorProcess.WaitForOwnerAsync(waiting, never, TimeSpan.FromSeconds(1), cts.Token);
         using var lifetime = new TestLifetime();
         var watch = link.WatchAsync(lifetime);
         var sending = link.SendAsync(enhanced, cts.Token);
