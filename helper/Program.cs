@@ -17,7 +17,7 @@ var resolver = new AdapterResolver(config.AdapterId);
 var feed = new Feed();
 var controls = new ModeControl(config, mode);
 builder.Services.AddSingleton(controls);
-builder.Services.AddHostedService(sp => new SamplingLoop(config, resolver, feed, controls,
+builder.Services.AddHostedService(sp => new SamplingLoop(config, resolver, feed, controls, args,
     sp.GetRequiredService<IHostApplicationLifetime>()));
 
 await using var app = builder.Build();

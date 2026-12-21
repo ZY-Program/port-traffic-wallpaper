@@ -5,6 +5,7 @@ static void Require(bool ok, string name)
     if (!ok) throw new Exception(name);
 }
 
+await ControlTests.Run();
 EtwNormalizationSelfTest.Run();
 var host = IPAddress.Parse("192.0.2.9");
 var peer = IPAddress.Parse("203.0.113.8");
