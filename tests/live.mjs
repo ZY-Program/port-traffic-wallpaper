@@ -3,6 +3,8 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {once} from 'node:events';
 import {resolve} from 'node:path';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 import {inBrowser} from './browser/chromium.mjs';
@@ -17,9 +19,9 @@ await new Promise(done => reservation.close(done));
 
 const base = 'http://127.0.0.1:' + port;
 const ws = 'ws://127.0.0.1:' + port + '/metrics';
-function launch(){
-  const child = spawn(resolve(directory,'Netstat.Helper.exe'),['--port', String(port)],{
-    cwd: directory, windowsHide:true, stdio:['ignore','pipe','inherit'],
+function launch(cwd = directory, args = ['--port', String(port)]) {
+  const child = spawn(resolve(directory,'Netstat.Helper.exe'),args,{
+    cwd, windowsHide:true, stdio:['ignore','pipe','inherit'],
   });
   let text = '';
   child.stdout.on('data',chunk=>text+=chunk);
@@ -37,6 +39,33 @@ async function stop(child) {
   const closed = once(child,'close');
   child.kill();
   await closed;
+}
+
+// Bind only the disposable test port. The old config takes priority over the executable's defaults.
+const legacy = await mkdtemp(resolve(tmpdir(), 'Netstat migration '));
+try {
+  const file = resolve(legacy, 'helper-config.json');
+  const bytes = JSON.stringify({adapterId:null, sampleIntervalMs:250, port});
+  await writeFile(file, bytes, {flag:'wx'});
+  const previous = launch(legacy, []);
+  try {
+    await previous.ready();
+    const info = await fetch(base, {signal:AbortSignal.timeout(4000)}).then(r => r.json());
+    assert.equal(info.enhanced.port, port);
+    const socket = new WebSocket(ws);
+    try {
+      const [message] = await once(socket, 'message', {signal:AbortSignal.timeout(10000)});
+      assert.equal(JSON.parse(message.data).sampleIntervalMs,250);
+    } finally {
+      socket.close();
+    }
+  } finally {
+    await stop(previous.child);
+  }
+  assert.equal(await readFile(file, 'utf8'),bytes);
+  console.log('PASS | legacy working directory, unchanged config and custom sampling interval');
+} finally {
+  await rm(legacy,{recursive:true,force:true,maxRetries:5});
 }
 
 let helper = launch();
