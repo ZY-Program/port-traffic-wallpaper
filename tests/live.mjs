@@ -93,6 +93,10 @@ try {
     await until("document.querySelector('#status-label')?.textContent==='" +
       (status==='online'?'LIVE':'OFFLINE')+"'");
     await until("typeof window.__firewallWallpaperDebug==='undefined'");
+    url.searchParams.set('debug','1');
+    await send('Page.navigate',{url:url.href});
+    await until('window.__firewallWallpaperDebug?.snapshot().canvasLanes.length===32');
+    await until(connected);
     await stop(helper.child);
     await until("document.querySelector('#enhanced-label')?.textContent==='UNAVAILABLE'");
     helper = launch();

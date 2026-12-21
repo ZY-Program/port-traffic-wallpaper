@@ -7,7 +7,11 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "helper:build": "dotnet build helper -c Release",
+    "helper:run": "dotnet run --project helper",
+    "helper:selftest:etw": "dotnet run --project helper -- --self-test-etw-normalization",
+    "verify:etw": "node scripts/verify-etw-download.mjs"
   },
   "devDependencies": {
     "typescript": "^5.4.5",

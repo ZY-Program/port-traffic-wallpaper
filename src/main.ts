@@ -1,4 +1,5 @@
 import './style.css';
+import { installDebugProbe } from './debug.ts';
 import { computeLayout } from './layout.ts';
 import { connectMetrics, createMetricsState, updateMetrics } from './metrics.ts';
 import { createHud } from './hud.ts';
@@ -23,6 +24,11 @@ function mount() {
   const state = createMetricsState();
   // Both HUD and emission cache by snapshot identity.
   const changed = () => {};
+  const removeProbe = query.get('debug') === '1' ? installDebugProbe(() => ({
+    state, ctx, layout: nav.layout, currentView: nav.currentView, hoverLane: nav.hoverLane,
+    detailPort: nav.detailView?.port ?? null, laneWeights: nav.laneWeights,
+    particles: motion.particles, portWaves: motion.portWaves,
+  })) : undefined;
   const disconnect = connectMetrics(state, changed, url);
   const events = new AbortController();
   const options = {signal: events.signal};
@@ -70,6 +76,7 @@ function mount() {
   return () => {
     events.abort();
     cancelAnimationFrame(request);
+    removeProbe?.();
     disconnect();
     details.dispose();
     enhanced.dispose();
