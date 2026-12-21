@@ -1,0 +1,97 @@
+#port-detail {
+  position: fixed;
+  z-index: 3;
+  inset: auto clamp(12px, 3vw, 52px) clamp(72px, 9vh, 96px);
+  max-height: min(48vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #396277 transparent;
+  padding: 14px 16px;
+  color: #d5edf6;
+  background: linear-gradient(#030f16f5, #030a10e6);
+  border-top: 1px solid #60d5ff73;
+  box-shadow: 0 -18px 42px #0005;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-header, .detail-summary, .process-header, .detail-metric {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-header, .process-header {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.detail-kicker, .process-title span, .connection-table th, .detail-metric span, .detail-empty {
+  display: block;
+  color: #91b8cb;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+#detail-port {
+  font-size: clamp(24px, 3vw, 36px);
+  line-height: 1;
+}
+
+.detail-metric {
+  min-height: 24px;
+  padding: 3px 7px;
+  gap: 6px;
+  border-left: 1px solid #60d5ff59;
+  background: #071a226b;
+  font-size: 11px;
+}
+
+.detail-metric:first-of-type strong { color: #86e4ff; }
+.detail-metric:nth-of-type(2) strong { color: #dcbfff; }
+
+.process-group {
+  border-top: 1px solid #60d5ff29;
+  padding: 9px 0 12px;
+}
+
+.process-title {
+  min-width: min(260px, 100%);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.connection-table {
+  display: table;
+  min-width: 740px;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 11px;
+  color: #c0dce8;
+}
+
+.connection-table th, .connection-table td {
+  display: table-cell;
+  text-align: left;
+  width: 92px;
+  padding: 4px 6px 4px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.connection-table th:first-child { width: 58px; }
+.connection-table th:nth-child(2), .connection-table th:nth-child(3) { width: auto; }
+.connection-table th:nth-child(4) { width: 110px; }
+.connection-table th:last-child { width: 68px; }
+.connection-table tbody tr:nth-child(odd) { background: #60d5ff08; }
+.detail-empty { padding: 16px 0; }
+
+@media (max-width: 680px) {
+  #port-detail {
+    bottom: 128px;
+    padding: 12px;
+  }
+}
