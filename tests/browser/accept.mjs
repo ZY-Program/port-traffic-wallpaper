@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+import {inBrowser} from './chromium.mjs';
+import {fixture, wavePixels} from './fixture.mjs';
+
+const output = resolve(process.argv[2] ?? 'dist/wallpaper');
+const manifest = JSON.parse(await readFile(join(output,'project.json'), 'utf8'));
+assert.equal(manifest.type, 'web');
+assert.equal(manifest.file, 'index.html');
+const url = pathToFileURL(join(output, manifest.file));
+const metrics = 'ws://127.0.0.1:27777/metrics';
+url.searchParams.set('ws', metrics);
+
+await inBrowser(async (send, errors) => {
+  const evaluate = async expression => {
+    const response = await send('Runtime.evaluate', {expression, returnByValue:true});
+    assert.equal(response.exceptionDetails, undefined, response.exceptionDetails?.exception?.description);
+    return response.result.value;
+  };
+  const until = async (expression, label) => {
+    const deadline = Date.now()+7000;
+    do {
+      assert.deepEqual(errors, []);
+      if (await evaluate(expression)) return;
+      await wait(65);
+    } while (Date.now() < deadline);
+    throw new Error('Missing ' + label + '\n' + await evaluate('document.body?.innerText'));
+  };
+  const expectText = (selector, expected) =>
+    until('document.querySelector(' + JSON.stringify(selector) + ')?.textContent.trim() === '
+      + JSON.stringify(expected), selector + ' ' + expected);
+
+  const screenshot = async name => {
+    const {data} = await send('Page.captureScreenshot', {format:'png'});
+    await mkdir('artifacts/browser', {recursive:true});
+    await writeFile('artifacts/browser/' + name + '.png', Buffer.from(data,'base64'));
+  };
+
+  // Keep the pointer within the last row even while the lanes are expanding.
+  const point = {x:720, y:824};
+  async function click(button = 'left') {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', {type,button,...point,clickCount:1});
+    }
+  }
+  async function back() {
+    for (const type of ['keyDown','keyUp']) {
+      await send('Input.dispatchKeyEvent', {type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    }
+    await wait(650);
+  }
+
+  await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + fixture + ')()'});
+  await send('Page.navigate', {url:url.href});
+  await expectText('#status-label','LIVE');
+  await expectText('#adapter','Test Link');
+  assert.equal(await evaluate('testLink.url'), metrics);
+  await expectText('#view-range','RANGE 0-65535');
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+
+  for (const expected of ['63488-65535','65472-65535']) {
+    await expectText('#hover-range', 'HOVER ' + expected);
+    await click();
+    await expectText('#view-range', 'RANGE ' + expected);
+    await wait(650);
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  }
+  await expectText('#hover-range','HOVER 65535');
+  await expectText('#rx-rate','RX 1.00 MB/s');
+  await expectText('#tx-rate','TX 512 KB/s');
+  await wait(1000);
+  const sample = () => evaluate('(' + wavePixels + ')()');
+  const a = await sample();
+  await wait(160);
+  const b = await sample();
+  for (const {upper, lower} of [a,b]) {
+    assert.ok(upper.cyan > 40 && upper.cyan > upper.violet, JSON.stringify(upper));
+    assert.ok(lower.violet > 40 && lower.violet > lower.cyan, JSON.stringify(lower));
+  }
+  assert.notEqual(a.upper.moment,b.upper.moment,'RX waves frozen');
+  assert.notEqual(a.lower.moment,b.lower.moment,'TX waves frozen');
+  await screenshot('waves');
+
+  await click();
+  await expectText('#detail-port','65535');
+  await until("document.querySelector('#port-detail')?.innerText.includes('203.0.113.9:443')", 'remote endpoint');
+  await until("document.querySelector('#port-detail')?.innerText.includes('Demo Reader')", 'owning process');
+  await wait(650);
+  await screenshot('detail');
+  await back();
+  await until("document.querySelector('#port-detail')?.hidden", 'closed detail');
+  await expectText('#view-range','RANGE 65472-65535');
+  await click('right');
+  await expectText('#view-range','RANGE 63488-65535');
+  await wait(650);
+  await back();
+  await expectText('#view-range','RANGE 0-65535');
+
+  await evaluate('testLink.disconnect()');
+  await expectText('#status-label','OFFLINE');
+  await expectText('#status-label','LIVE');
+  assert.equal(await evaluate('testLink.count'),2);
+  assert.deepEqual(errors, []);
+});
+console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, back, reconnect');
