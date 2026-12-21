@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {inBrowser} from './chromium.mjs';
-import {fixture, wavePixels, detailWaves} from './fixture.mjs';
+import {fixture, wavePixels, detailWaves, sparkFixture} from './fixture.mjs';
 
 const output = resolve(process.argv[2] ?? 'dist/wallpaper');
 const manifest = JSON.parse(await readFile(join(output,'project.json'), 'utf8'));
@@ -52,6 +52,21 @@ await inBrowser(async (send, errors) => {
     }
     await wait(650);
   }
+
+  const viewport = {width:1440, height:900, mobile:false};
+  await send('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor:2});
+  const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + sparkFixture + ')()'});
+  await send('Page.navigate', {url:url.href});
+  await until("document.readyState === 'complete' && typeof window.sampleSparks === 'function'", 'spark fixture');
+  const sparks = await evaluate('sampleSparks()');
+  for (const {rx, tx} of sparks) {
+    for (const spot of [rx, tx]) {
+      assert.ok(spot.peak >= 45 && spot.height <= 3, 'Expected a visible, thin spark ' + JSON.stringify(spot));
+    }
+  }
+  assert.ok(sparks[1].rx.head > sparks[0].rx.head && sparks[1].tx.head < sparks[0].tx.head, 'Unexpected spark motion');
+  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+  await send('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor:1});
 
   await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + fixture + ')()'});
   await send('Page.navigate', {url:url.href});
@@ -151,4 +166,4 @@ await inBrowser(async (send, errors) => {
   assert.equal(await evaluate('typeof window.__firewallWallpaperDebug'), 'undefined');
   assert.deepEqual(errors, []);
 });
-console.log('PASS | file: wallpaper, 65535 drill-down, hover rates and waves, process detail, estimates, idle and one-packet RX, back, reconnect, resume');
+console.log('PASS | file: wallpaper, thin duplex sparks, 65535 drill-down, hover rates and waves, process detail, estimates, idle and one-packet RX, back, reconnect, resume');
