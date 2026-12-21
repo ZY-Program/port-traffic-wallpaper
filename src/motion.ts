@@ -1,17 +1,18 @@
-import { MAX_PARTICLES, MAX_PORT_WAVES, PARTICLE_SPEED_SCALE } from './constants.ts';
+import { MAX_PARTICLES, MAX_PORT_WAVES } from './constants.ts';
 import { clamp } from './math.ts';
-import { Emissions, logLevel, type MotionInput } from './motion/emissions.ts';
+import { Emissions, logLevel, travelSpeed, type MotionInput } from './motion/emissions.ts';
 import { portToLaneInView, usesPortWaves } from './ports.ts';
 import type { ActivePort, Direction, LaneRect, Layout, Particle, PortView, PortWave } from './types.ts';
 
 export type { MotionInput } from './motion/emissions.ts';
 
 // A single flight holds both shapes. Reuse its motion and trail when switching views.
-type Flight = Particle & PortWave;
+type Flight = Particle & PortWave & { fadeLeft: number };
+const sourceFadeSeconds = 0.42;
 
 function newFlight(): Flight {
   return {
-    direction: 'rx', port: 0, viewId: '', lane: 0, portT: 0,
+    fadeLeft: 0, direction: 'rx', port: 0, viewId: '', lane: 0, portT: 0,
     x: 0, speed: 0, trail: 0, length: 0, radius: 0,
     age: 0, life: 0, intensity: 0, transitionFromY: null, transitionSourceHoverAmount: 0,
   };
@@ -33,6 +34,7 @@ function sourceY(flight: Flight, rect: LaneRect | undefined, wave: boolean) {
 }
 
 export class Motion {
+  private source?: MotionInput['dataSource'];
   private readonly scheduler = new Emissions();
   private readonly pool: Flight[] = [];
   private readonly dots: Flight[] = [];
@@ -49,12 +51,18 @@ export class Motion {
 
   step(delta: number, layout: Layout, view: PortView, state: MotionInput, paused: boolean) {
     if (!(delta > 0 && Number.isFinite(delta))) return;
+    if (state.connected && this.source !== state.dataSource) {
+      // Never let estimates cross the full screen under a measured label.
+      for (const flight of this.dots) flight.fadeLeft ||= sourceFadeSeconds;
+      for (const flight of this.waves) flight.fadeLeft ||= sourceFadeSeconds;
+      this.source = state.dataSource;
+    }
     if (paused) {
       this.scheduler.reset();
     } else {
       this.scheduler.step(delta, view, state, (port, direction, level, count) => {
         this.emit(layout, view, state, port, direction, level, count);
-      });
+      }, layout.pipeWidth);
     }
     this.advance(this.dots, MAX_PARTICLES, delta, layout);
     this.advance(this.waves, MAX_PORT_WAVES, delta, layout);
@@ -103,13 +111,11 @@ export class Motion {
     if (lane === null) return;
     const active = usesPortWaves(view) ? this.waves : this.dots;
     const etw = state.dataSource === 'etw';
-    const packets = etw ? logLevel(Math.max(port.rxPps, port.txPps), state.adaptivePortPps) : 0;
+    const packets = etw ? logLevel(direction === 'rx' ? port.rxPps : port.txPps, state.adaptivePortPps) : 0;
     const bytes = direction === 'rx' ? port.rxAvgPacketBytes : port.txAvgPacketBytes;
-    const trail = etw ? 18 + 86 * clamp((bytes - 64) / (1500 - 64), 0, 1) : 18 + 74 * level;
-    const radius = 0.58 + level * 0.66 + packets * 0.18 + Math.min(port.connectionCount, 6) * 0.026;
-    const intensity = etw
-      ? clamp(0.22 + level * 0.38 + packets * 0.14, 0.22, 0.78)
-      : clamp(0.26 + level * 0.32 + port.connectionCount * 0.016, 0.26, 0.68);
+    const trail = etw ? 42 + 62 * clamp((bytes - 64) / (1500 - 64), 0, 1) : 18 + 74 * level;
+    const radius = etw ? 1.16 + level * 0.52 + packets * 0.2 : 0.75 + level * 0.62;
+    const intensity = etw ? 0.58 + level * 0.14 + packets * 0.06 : 0.32 + level * 0.18;
 
     for (let i = 0; i < count; i++) {
       const flight = this.pool.pop() ?? newFlight();
@@ -117,10 +123,11 @@ export class Motion {
       flight.port = port.port;
       position(flight, view, lane);
       flight.x = direction === 'rx' ? layout.left : layout.right;
-      flight.speed = (90 + level * 760) * (0.88 + this.random() * 0.24) * PARTICLE_SPEED_SCALE;
+      flight.speed = travelSpeed(level) * (0.88 + this.random() * 0.24);
       flight.trail = flight.length = trail + this.random() * (etw ? 10 : 12);
       flight.radius = radius;
       flight.age = 0;
+      flight.fadeLeft = 0;
       flight.life = (layout.pipeWidth + 120) / flight.speed + 0.8;
       flight.intensity = intensity;
       flight.transitionFromY = null;
@@ -138,6 +145,14 @@ export class Motion {
     let write = 0;
     for (let i = 0; i < active.length; i++) {
       const flight = active[i];
+      if (flight.fadeLeft > 0) {
+        if (delta >= flight.fadeLeft) {
+          this.recycle(flight);
+          continue;
+        }
+        flight.intensity *= 1 - delta / flight.fadeLeft;
+        flight.fadeLeft -= delta;
+      }
       flight.age += delta;
       flight.x += (flight.direction === 'rx' ? 1 : -1) * flight.speed * delta;
       if (i < overflow || flight.age >= flight.life ||

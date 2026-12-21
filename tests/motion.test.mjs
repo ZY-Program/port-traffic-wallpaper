@@ -19,21 +19,25 @@ const sample = {
 
 test('at full speed both directions advance 25.5px per 50ms and drain after disconnect', () => {
   const motion = new Motion(() => 0.5);
-  motion.step(0.05, layout, top, sample, false);
+  // Let both staggered clocks fire, then track the distance for a single frame.
+  for (let i = 0; i < 4; i++) motion.step(0.05, layout, top, sample, false);
   const inbound = motion.particles.find(p => p.direction === 'rx');
   const outbound = motion.particles.find(p => p.direction === 'tx');
-  assert.equal(inbound.x, 35.5);
-  assert.equal(outbound.x, 984.5);
+  const initialRx = inbound.x;
+  const initialTx = outbound.x;
+  motion.step(0.05, layout, top, sample, false);
+  assert.equal(inbound.x, initialRx + 25.5);
+  assert.equal(outbound.x, initialTx - 25.5);
   assert.equal(inbound.speed, 510);
   assert.equal(inbound.portT, 80 / 2047);
   assert.equal(inbound.trail, 98);
   const count = motion.particles.length;
   motion.step(0.05, layout, top, sample, true);
   assert.equal(motion.particles.length, count);
-  assert.equal(inbound.x, 61);
+  assert.equal(inbound.x, initialRx + 51);
   motion.step(0.05, layout, top, { ...sample, connected: false }, false);
   assert.equal(motion.particles.length, count);
-  assert.equal(outbound.x, 933.5);
+  assert.equal(outbound.x, initialTx - 76.5);
   motion.step(2.1, layout, top, { ...sample, connected: false }, false);
   assert.equal(motion.particles.length, 0);
 });
@@ -47,15 +51,19 @@ test('ETW waves use per-port throughput and directional packet sizes in the sele
   motion.step(0.125, layout, detail, etw, false);
   assert.equal(motion.particles.length, 0);
   assert.ok(motion.portWaves.every(w => w.port === 80 && w.lane === 0 && w.speed === 510));
-  assert.equal(motion.portWaves.find(w => w.direction === 'rx').length, 23);
+  assert.equal(motion.portWaves.find(w => w.direction === 'rx').length, 47);
   assert.equal(motion.portWaves.find(w => w.direction === 'tx').length, 109);
 });
 
 test('saturated frames retain at most 1800 dots or 512 waves', () => {
-  const state = { ...sample, activePorts: Array.from({ length: 256 }, (_, n) => ({ ...port, port: n })) };
+  // Repeated bursts from different groups of five ports force new ETW leading
+  // pulses even when a steady load would stay far below the hard pool limit.
+  const groups = [0, 5].map(offset => ({ ...sample, dataSource: 'etw',
+    activePorts: Array.from({ length: 5 }, (_, n) => ({ ...port, port: 64 + offset + n })),
+  }));
   for (const [view, count] of [[top, 1800], [leaf, 512]]) {
     const motion = new Motion(() => 0.5);
-    for (let frame = 0; frame < 15; frame++) motion.step(0.05, layout, view, state, false);
+    for (let frame = 0; frame < 200; frame++) motion.step(1 / 144, layout, view, groups[frame % 2], false);
     const flights = [...motion.particles, ...motion.portWaves];
     assert.equal(flights.length, count);
     assert.equal(new Set(flights).size, count);
@@ -104,7 +112,11 @@ test('migration trims overflow immediately and reused flights forget the old hov
   const motion = new Motion(() => 0.5);
   const rows = Array.from({ length: 64 }, (_, n) => ({ ...port, port: n + 64 }));
   const state = { ...sample, activePorts: rows };
-  for (let i = 0; i < 10; i++) motion.step(0.05, layout, top, state, false);
+  for (let i = 0; i < 64; i++) {
+    const start = i % 2 ? 5 : 0;
+    motion.step(1 / 60, layout, top,
+      { ...state, dataSource: 'etw', activePorts: rows.slice(start, start + 5) }, false);
+  }
   assert.ok(motion.particles.length > 512);
   motion.migrate(leaf, [], false, 0);
   assert.equal(motion.portWaves.length, 512);
