@@ -1,0 +1,11 @@
+.tools/
+.worktrees/
+node_modules/
+dist/
+artifacts/
+**/bin/
+**/obj/
+*.log
+*.user
+.vs/
+*.local.json

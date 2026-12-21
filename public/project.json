@@ -1,0 +1,9 @@
+{
+  "title": "Netstat",
+  "type": "web",
+  "file": "index.html",
+  "description": "A realtime port activity wallpaper driven by a local adapter metrics helper.",
+  "tags": ["Technology"],
+  "contentrating": "Everyone",
+  "version": 1
+}
