@@ -1,7 +1,7 @@
 # Shared by the local entry points. Keep environment changes scoped to one command.
 function Invoke-NetstatTool {
     param(
-        [ValidateSet('npm','dotnet')] [string] $Tool,
+        [ValidateSet('npm','node','dotnet')] [string] $Tool,
         [string[]] $Arguments
     )
 
@@ -9,13 +9,13 @@ function Invoke-NetstatTool {
     $tools = Join-Path $root '.tools'
     $changes = @{}
     $previous = @{}
-    $entry = if ($Tool -eq 'npm') { 'npm.cmd' } else { 'dotnet.exe' }
-    $folder = if ($Tool -eq 'npm') { 'node' } else { 'dotnet' }
+    $entry = if ($Tool -eq 'npm') { 'npm.cmd' } elseif ($Tool -eq 'node') { 'node.exe' } else { 'dotnet.exe' }
+    $folder = if ($Tool -ne 'dotnet') { 'node' } else { 'dotnet' }
     $directory = Join-Path $tools $folder
     $command = Join-Path $directory $entry
     if (Test-Path -LiteralPath $command -PathType Leaf) {
         $changes.Path = "$directory;$env:Path"
-        if ($Tool -eq 'npm') {
+        if ($Tool -ne 'dotnet') {
             if (!(Test-Path -LiteralPath (Join-Path $directory 'node.exe') -PathType Leaf)) {
                 throw 'Incomplete local Node installation. Check .tools\node.'
             }
