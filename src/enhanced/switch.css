@@ -1,0 +1,47 @@
+#enhanced-control {
+  position: fixed;
+  right: clamp(16px, 2.2vw, 34px);
+  bottom: clamp(14px, 2vw, 30px);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #a6c6d3;
+  font-size: 10px;
+  font-weight: 760;
+  user-select: none;
+}
+
+#enhanced-label { min-width: 78px; }
+
+#enhanced-toggle {
+  width: 56px;
+  height: 32px;
+  padding: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: #2e424b;
+  box-shadow: inset 0 0 0 1px #e3f8ff20;
+  cursor: pointer;
+  transition: background-color 180ms ease;
+}
+
+#enhanced-toggle:focus-visible { outline: 2px solid #e3f8ff; outline-offset: 4px; }
+#enhanced-toggle:disabled { cursor: default; }
+#enhanced-toggle[aria-busy="true"] { cursor: progress; }
+#enhanced-toggle::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #f7fdff;
+  box-shadow: 0 2px 8px #0006;
+  transition: transform 180ms ease;
+}
+#enhanced-toggle[aria-checked="true"]::before { transform: translateX(24px); }
+
+#enhanced-control[data-state="live"] button { background-color: #2cd6a4; box-shadow: 0 0 24px #5dffd247; }
+#enhanced-control[data-state="starting"] button { background-color: #996ee2; }
+#enhanced-control[data-state="failed"] button { background-color: #ad3040; }
+#enhanced-control[data-state="unavailable"] button { background-color: #232d33; }
