@@ -23,3 +23,41 @@ Require(LocalFlow.Resolve(packet with { DestinationPort = 65536 }, addresses) is
 Require(LocalFlow.Resolve(packet with { Source = IPAddress.Loopback.MapToIPv6() },
     new HashSet<IPAddress>()) is null, "mapped loopback");
 Console.WriteLine("Dual-stack endpoint counterexamples passed.");
+
+var table = new ActivePort(65535, 3, 0, 3, 0, 0, 0, 0, 0, 0, []);
+var online = MetricsPayload.Offline(123, "test") with {
+    Status = "online", AdapterId = "adapter", RxBps = 4400, ActivePorts = [table]
+};
+var window = new FlowWindow(pid => $"process-{pid}");
+var up = new PacketKey("tcp", 1, host, 65535, peer, 443);
+var down = new PacketKey("tcp", 1, peer, 443, host, 65535);
+window.Record(up, PacketDirection.Tx, 100, 10);
+window.Record(up, PacketDirection.Rx, 600, 20);
+window.Record(down, PacketDirection.Rx, 200, 30);
+window.Record(packet, PacketDirection.Rx, 100, 40);
+window.Record(up with { SourcePort = 80 }, PacketDirection.Tx, 50, 40);
+window.Record(up with { Source = IPAddress.Parse("192.0.2.11"), SourcePort = 81 },
+    PacketDirection.Rx, 900, 45);
+var snapshot = window.Collect(online, addresses, 0.5, 50);
+Require(snapshot.DataSource == "etw" && snapshot.RxBps == 4400, "adapter counters preserved");
+Require(snapshot.ActivePorts.Select(p => p.Port).SequenceEqual(new[] { 80, 65535 }),
+    "event-only port included, other adapter excluded, ascending order");
+var row = snapshot.ActivePorts[1];
+Require(row is { ConnectionCount: 3, TcpConnections: 3, RxBps: 1800, TxBps: 200,
+    RxPps: 6, TxPps: 2, RxAvgPacketBytes: 300, TxAvgPacketBytes: 100 },
+    "table counts preserved, weighted packet mean");
+Require(row.Connections.Count == 2 &&
+    row.Connections[0] is { Protocol: "tcp", Pid: 1, ProcessName: "process-1",
+        RemotePort: 443, LocalPort: 65535, RxBps: 1600, TxBps: 200, RxPps: 4, TxPps: 2,
+        RxAvgPacketBytes: 400 } && row.Connections[1].Protocol == "udp", "bidirectional merge and sort");
+Require(window.Collect(online, addresses, 1, 1000).ActivePorts[1].Connections
+    .All(c => c is { State: "idle", RxBps: 0, TxBps: 0, RxPps: 0, TxPps: 0 }), "idle without duplicate counts");
+Require(window.Collect(online, addresses, 1, 5100).ActivePorts.Single() == table, "expire only ETW detail");
+window.Record(up, PacketDirection.Rx, 500, 5101);
+Require(window.Collect(online, addresses, 5, 10100).ActivePorts.Single().RxBps == 100,
+    "the 5 s sample window must not drop packets older than 4 s");
+window.Record(up, PacketDirection.Rx, 99, 10101);
+Require(window.Collect(MetricsPayload.Offline(9, "offline"), addresses, 1, 10110).ActivePorts.Count == 0,
+    "offline clears prior flows and drains pending window");
+Require(window.Collect(online, addresses, 1, 10120).ActivePorts.Single() == table, "offline counts never replay");
+Console.WriteLine("Window accounting, idle retention and offline recovery passed.");
