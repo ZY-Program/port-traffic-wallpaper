@@ -54,9 +54,19 @@ function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer
     } else {
       // During zoom a CSS row no longer maps directly to device pixels.
       const pixelRatio = layer.viewport ? 0 : layout.dpr;
+      const layerAlpha = layer.alpha;
+      const baseAlpha = ctx.globalAlpha;
       for (const point of particles) {
         if (point.viewId !== view.id || !rows[point.lane]) continue;
+        // Return transitions reunite selected child particles with the parent
+        // layer. They already had their full brightness before the return, so
+        // the parent layer's fade must not dim them for the first frame.
+        const migrated = layer.flow === 'migrating' && point.transitionFromY !== null;
+        ctx.globalAlpha = migrated && layerAlpha > 0
+          ? Math.min(1, baseAlpha / layerAlpha)
+          : baseAlpha;
         paintParticle(ctx, point, particleY(layout, layer, point), highlight(layer, point), pixelRatio);
+        ctx.globalAlpha = baseAlpha;
       }
     }
   } finally {

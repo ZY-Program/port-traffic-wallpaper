@@ -109,6 +109,40 @@ test('sibling dots are already lit when zoom begins, including the first frame o
   assert.deepEqual(heads(1300), [425, 300]);
 });
 
+test('a particle migrating back to its parent keeps its pre-return brightness', () => {
+  const top = createTopView();
+  const state = initialState(top);
+  const particle = {
+    viewId: top.id, port: 2048, direction: 'rx', lane: 1, portT: 0,
+    x: 425, age: 1, life: 2, trail: 90, intensity: 1, radius: 1,
+    transitionFromY: 90, transitionSourceHoverAmount: 0,
+  };
+  state.particles = [particle];
+  state.transition = {
+    kind: 'return', startedAt: 0, durationMs: 500, sourceHoverLane: null,
+    fromView: middle, toView: top, fromWeights: uniformWeights(32),
+    startRect: full, endRect: lane, deferFlowMigration: false,
+  };
+
+  function sample(current) {
+    const ctx = recordingCanvas();
+    let alpha;
+    ctx.arc = (_, __, radius) => {
+      if (radius < 1) alpha = ctx.globalAlpha;
+    };
+    drawFrame(ctx, current, 0);
+    return alpha;
+  }
+
+  const migrating = sample(state);
+  state.transition = null;
+  particle.transitionFromY = null;
+  const stable = sample(state);
+  assert.ok(migrating > 0 && stable > 0);
+  assert.ok(Math.abs(migrating - stable) < 1e-9,
+    `migrating alpha ${migrating} differed from stable alpha ${stable}`);
+});
+
 test('detail transitions never double-stroke the focus or double paint its traffic', () => {
   const state = initialState(leaves);
   const view = createPortView(4224, 4224, 1, 1, 3);
