@@ -71,6 +71,46 @@ test('saturated frames retain at most 1800 dots or 512 waves', () => {
   }
 });
 
+test('returning from a saturated child preserves every parent sibling trajectory', () => {
+  const wide = { left: 10, right: 3840, pipeWidth: 3830 };
+  const parent = createTopView();
+  const child = createPortView(0, 2047, 32, 64, 1);
+  const row = portNumber => ({
+    port: portNumber, connectionCount: 8,
+    rxBps: 1024 * 1024, txBps: 1024 * 1024,
+    rxPps: 1024, txPps: 1024,
+    rxAvgPacketBytes: 64, txAvgPacketBytes: 1500,
+  });
+  const selected = Array.from({ length: 14 }, (_, index) => row(index * 100 + 80));
+  const siblings = Array.from({ length: 14 }, (_, index) => row(4096 + index * 100));
+  const state = {
+    ...sample, dataSource: 'etw', rxBps: 28 * 1024 * 1024, txBps: 28 * 1024 * 1024,
+    activePorts: [...selected, ...siblings],
+  };
+  const control = new Motion(() => 0.5);
+  const active = new Motion(() => 0.5);
+  const advance = (motion, view, frames) => {
+    for (let frame = 0; frame < frames; frame++) motion.step(1 / 144, wide, view, state, false);
+  };
+  advance(control, parent, 1440);
+  advance(active, parent, 1440);
+  active.migrate(child, [], false, null);
+  advance(control, parent, 1440);
+  advance(active, child, 1440);
+  active.migrate(parent, [], false, null);
+  active.step(1 / 144, wide, parent, state, false);
+  control.step(1 / 144, wide, parent, state, false);
+
+  const signature = motion => motion.particles
+    .filter(flight => flight.port >= 4096)
+    .map(flight => [flight.port, flight.direction, flight.x, flight.speed, flight.age,
+      flight.trail, flight.intensity].join('|'))
+    .sort();
+  assert.deepEqual(signature(active), signature(control));
+  assert.equal(active.particles.length, 1800);
+  assert.ok(active.particles.some(flight => flight.port < 2048));
+});
+
 test('zoom preserves a flight through group, wave and detail and back to a particle', () => {
   const motion = new Motion(() => 0.5);
   const group = createPortView(0, 2047, 32, 64, 1);

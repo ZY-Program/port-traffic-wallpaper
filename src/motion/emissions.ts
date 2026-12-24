@@ -24,7 +24,7 @@ export type MotionInput = {
   adaptivePortPps: number;
 };
 
-type Phase = { credit: number; active: boolean; share: number };
+type Phase = { credit: number; active: boolean; share: number; logBps: number; logPps: number };
 type Clock = { row: ActivePort; lane: number; rx: Phase; tx: Phase };
 type Spawn = (port: ActivePort, direction: Direction, level: number, count: number) => void;
 
@@ -44,7 +44,7 @@ function linkActive(state: MotionInput, direction: Direction) {
 }
 
 function phase(port: number, direction: Direction): Phase {
-  return { credit: seededFraction(port, direction), active: false, share: 1 };
+  return { credit: seededFraction(port, direction), active: false, share: 1, logBps: 0, logPps: 0 };
 }
 
 // Bound sockets tell us where traffic might be, never how many packets crossed.
@@ -64,6 +64,18 @@ export class Emissions {
   private source?: MetricsDataSource;
   private fieldWeight = { rx: 0, tx: 0 };
   private cursor = { rx: 0, tx: 0 };
+
+  // Inherit the selected ports' phases without sharing any mutable timers.
+  // Otherwise even an isolated ETW packet gets a second leading pulse on drill.
+  fork(view: PortView) {
+    const child = new Emissions();
+    child.source = this.source;
+    for (const [port, clock] of this.clocks) {
+      if (port < view.start || port > view.end) continue;
+      child.clocks.set(port, { ...clock, rx: { ...clock.rx }, tx: { ...clock.tx } });
+    }
+    return child;
+  }
 
   reset() {
     this.rows = undefined;
@@ -102,7 +114,14 @@ export class Emissions {
       const row = clock.row;
       const packets = direction === 'rx' ? row.rxPps : row.txPps;
       const weight = measured ? Number(packets > 0) : estimateWeight(row);
-      clock[direction].share = weight;
+      const timer = clock[direction];
+      timer.share = weight;
+      // Samples change far less often than frames. Only the adaptive scales
+      // need recalculating each tick, even when several ancestors are active.
+      if (measured && weight) {
+        timer.logBps = Math.log1p(Math.max(0, direction === 'rx' ? row.rxBps : row.txBps));
+        timer.logPps = Math.log1p(packets);
+      }
       weights[clock.lane] += weight;
     }
     const laneLimit = measured ? 5 : 12;
@@ -136,6 +155,8 @@ export class Emissions {
     const rx = direction === 'rx';
     const linkLevel = rx ? state.rxLevel : state.txLevel;
     const linkRate = linkActive(state, direction) ? 0.25 + linkLevel * 1.95 : 0;
+    const bpsScale = etw ? Math.log1p(Math.max(1, state.adaptivePortBps)) : 1;
+    const ppsScale = etw ? Math.log1p(Math.max(1, state.adaptivePortPps)) : 1;
 
     const space = capacityPerPixel / Math.max(1, this.fieldWeight[direction]);
     const start = this.cursor[direction] % size;
@@ -154,11 +175,8 @@ export class Emissions {
       // immediate leading pulse. In a crowd keep the staggered port phases.
       if (etw && !timer.active && timer.share === 1) timer.credit = 1;
       timer.active = true;
-      const level = etw
-        ? logLevel(rx ? port.rxBps : port.txBps, state.adaptivePortBps)
-        : linkLevel;
-      const pps = rx ? port.rxPps : port.txPps;
-      const requested = etw ? 2 + 9 * logLevel(pps, state.adaptivePortPps) : linkRate;
+      const level = etw ? Math.min(1, timer.logBps / bpsScale) : linkLevel;
+      const requested = etw ? 2 + 9 * Math.min(1, timer.logPps / ppsScale) : linkRate;
       const rate = timer.share * Math.min(requested, space * travelSpeed(level));
       const due = timer.credit + rate * delta;
       const count = Math.min(budget, MAX_SPAWNS_PER_PORT_FRAME, Math.floor(due));
