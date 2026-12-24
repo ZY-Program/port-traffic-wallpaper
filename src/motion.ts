@@ -121,7 +121,7 @@ export class Motion {
         this.update(field, visible);
       }
     }
-    if (paused && !showParent) this.current.scheduler.reset();
+    if (paused) this.current.scheduler.reset();
     else this.schedule(this.current, state, layout, delta);
     this.update(this.current, true);
   }
