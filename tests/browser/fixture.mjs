@@ -205,15 +205,17 @@ export function sampleReturns() {
     return count;
   }
   const returns = [];
+  const debugSnapshot = () => window.__firewallWallpaperDebug?.snapshot() ?? null;
   // At 1440×900, port 65472 is in row 0/64, 64032 in 8/32, 9216 in
   // 4/32 (zero-based). Separate strips exclude light from the shrinking child.
   for (const y of [42, 240, 142]) {
+    const before = debugSnapshot();
     window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
     const phases = [1, 4, 6].map(frames => { // 50, 250 and 550 ms
       window.playTraffic(active, frames);
-      return {lit:cyan(y), idle:cyan(71)};
+      return {lit:cyan(y), idle:cyan(71), snapshot:debugSnapshot()};
     });
-    returns.push({range:document.querySelector('#view-range').textContent, phases});
+    returns.push({range:document.querySelector('#view-range').textContent, before, phases});
   }
   return {detail, returns};
 }

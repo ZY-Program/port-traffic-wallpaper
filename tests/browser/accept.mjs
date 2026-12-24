@@ -55,6 +55,9 @@ await inBrowser(async (send, errors) => {
 
   const viewport = {width:1440, height:900, mobile:false};
   await send('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor:2});
+  // Expose the read-only lane sampler for the deterministic return fixture.
+  // The production page does not enable this probe unless the debug query is present.
+  url.searchParams.set('debug', '1');
   const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + sparkFixture + ')()'});
   await send('Page.navigate', {url:url.href});
   await until("document.readyState === 'complete' && typeof window.sampleSparks === 'function'", 'spark fixture');
@@ -75,7 +78,17 @@ await inBrowser(async (send, errors) => {
   assert.ok(returns.every(({phases}) => phases.every(p => p.lit >= 5 && p.idle === 0)),
     'Unexpected sibling traffic on return at 50, 250, 550 ms: ' + JSON.stringify(returns));
 
+  // The selected lane is already populated before the final return. Its first
+  // frame must retain most of the lane energy while the viewport expands.
+  // A whole-layer alpha fade makes this ratio collapse to roughly 0.35.
+  const finalReturn = returns[2];
+  const beforeEnergy = finalReturn.before?.canvasLanes?.[31]?.rxEnergy ?? 0;
+  const firstReturnEnergy = finalReturn.phases[0].snapshot?.canvasLanes?.[31]?.rxEnergy ?? 0;
+  assert.ok(beforeEnergy > 0 && firstReturnEnergy / beforeEnergy > 0.6,
+    'Selected traffic dimmed at return start: ' + JSON.stringify({beforeEnergy, firstReturnEnergy}));
+
   await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+  url.searchParams.delete('debug');
   await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + fixture + ')()'});
   await send('Page.navigate', {url:url.href});
   await expectText('#status-label','LIVE');
