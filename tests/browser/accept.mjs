@@ -75,8 +75,25 @@ await inBrowser(async (send, errors) => {
   const {detail:port, returns} = await evaluate('(' + sampleReturns + ')()');
   assert.equal(port, '65535');
   assert.deepEqual(returns.map(frame => frame.range), ['RANGE 65472-65535', 'RANGE 63488-65535', 'RANGE 0-65535']);
-  assert.ok(returns.every(({phases}) => phases.every(p => p.lit >= 5 && p.idle === 0)),
-    'Unexpected sibling traffic on return at 50, 250, 550 ms: ' + JSON.stringify(returns));
+  const [detailReturn, middleReturn, topReturn] = returns;
+  assert.ok(detailReturn.phases.every(p => p.lit >= 5 && p.idle === 0),
+    'Detail return should keep the leaf sibling visible: ' + JSON.stringify(detailReturn.phases));
+  for (const result of [middleReturn, topReturn]) {
+    for (const phase of result.phases.slice(0, 2)) {
+      assert.equal(phase.expected.mode, 'zoom');
+      assert.equal(phase.expected.insidePipeArea, false,
+        'Expected the parent sibling to be camera-projected outside the pipe area: ' + JSON.stringify(phase));
+      assert.equal(phase.lit, 0,
+        'The sibling must not remain duplicated at its old screen row while zooming: ' + JSON.stringify(phase));
+      assert.equal(phase.idle, 0);
+    }
+    const stable = result.phases[2];
+    assert.equal(stable.expected.mode, 'stable');
+    assert.equal(stable.expected.insidePipeArea, true,
+      'The 550ms sample should use the visible stable parent row: ' + JSON.stringify(stable.expected));
+    assert.ok(stable.lit >= 5 && stable.idle === 0,
+      'The sibling should reappear once the parent camera settles: ' + JSON.stringify(stable));
+  }
 
   // The selected lane is already populated before the final return. Its first
   // frame must retain most of the lane energy while the viewport expands.

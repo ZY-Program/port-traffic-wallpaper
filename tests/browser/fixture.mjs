@@ -192,10 +192,6 @@ export function sampleReturns() {
   }
   const detail = document.querySelector('#detail-port').textContent;
   window.playTraffic(active, 60);
-
-  // A point spawned at either edge on return cannot reach x=510..930
-  // within 550 ms. The control strip lies below the first lane, safely
-  // above the collapsing detail (initially y=104..214).
   function cyan(y) {
     const {data} = ctx.getImageData(510, y, 420, 19);
     let count = 0;
@@ -204,18 +200,69 @@ export function sampleReturns() {
     }
     return count;
   }
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const layout = (() => {
+    const height = window.innerHeight;
+    const top = clamp(height * 0.045, 18, 46);
+    const bottom = clamp(height * 0.08, 46, 76);
+    return {top, pipeHeight:Math.max(1, height - top - bottom)};
+  })();
+  const ease = value => value < 0.5 ? 4 * value * value * value : 1 - Math.pow(-2 * value + 2, 3) / 2;
+  function expectedSiblingRow(parentRange, sourceStart, siblingPort, elapsed, laneCount) {
+    const [start, end] = parentRange.replace('RANGE ', '').split('-').map(Number);
+    const portsPerLane = Math.ceil((end - start + 1) / laneCount);
+    const parentLane = clamp(Math.floor((sourceStart - start) / portsPerLane), 0, laneCount - 1);
+    const siblingLane = clamp(Math.floor((siblingPort - start) / portsPerLane), 0, laneCount - 1);
+    const regularHeight = layout.pipeHeight / laneCount;
+    const rowY = lane => layout.top + lane * regularHeight;
+    const rowHeight = lane => lane === laneCount - 1 ? layout.top + layout.pipeHeight - rowY(lane) : regularHeight;
+    if (elapsed >= 520) {
+      const y = rowY(siblingLane);
+      const height = rowHeight(siblingLane);
+      return {mode:'stable', parentLane, siblingLane, y, height,
+        insidePipeArea:y >= layout.top && y + height <= layout.top + layout.pipeHeight};
+    }
+    const amount = ease(clamp(elapsed / 520, 0, 1));
+    const sourceY = rowY(parentLane);
+    const sourceHeight = rowHeight(parentLane);
+    const viewportY = layout.top + (sourceY - layout.top) * amount;
+    const viewportHeight = layout.pipeHeight + (sourceHeight - layout.pipeHeight) * amount;
+    const scale = viewportHeight / Math.max(1e-6, sourceHeight);
+    let y, height;
+    if (siblingLane < parentLane) {
+      y = viewportY - (sourceY - rowY(siblingLane)) * scale;
+      height = rowHeight(siblingLane) * scale;
+    } else if (siblingLane > parentLane) {
+      y = viewportY + viewportHeight + (rowY(siblingLane) - sourceY - sourceHeight) * scale;
+      height = rowHeight(siblingLane) * scale;
+    } else { y = viewportY; height = viewportHeight; }
+    return {mode:'zoom', parentRange, sourceStart, laneCount, parentLane, siblingLane, y, height,
+      insidePipeArea:y + height > layout.top && y < layout.top + layout.pipeHeight};
+  }
   const returns = [];
   const debugSnapshot = () => window.__firewallWallpaperDebug?.snapshot() ?? null;
-  // At 1440×900, port 65472 is in row 0/64, 64032 in 8/32, 9216 in
-  // 4/32 (zero-based). Separate strips exclude light from the shrinking child.
-  for (const y of [42, 240, 142]) {
+  const siblingPorts = [65472, 64032, 9216];
+  for (let index=0; index<3; index++) {
     const before = debugSnapshot();
     window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
-    const phases = [1, 4, 6].map(frames => { // 50, 250 and 550 ms
+    const cameraReturn = index > 0; // first Esc exits detail; the next two are camera zoom returns
+    const laneCount = cameraReturn ? 32 : 64;
+    let range;
+    let sampleY = 42;
+    let elapsed = 0;
+    const phases = [1, 4, 6].map(frames => { // cumulative 50, 250 and 550 ms
       window.playTraffic(active, frames);
-      return {lit:cyan(y), idle:cyan(71), snapshot:debugSnapshot()};
+      elapsed += frames * 50;
+      // HUD changes to the target parent on the first animation frame after Escape.
+      range ??= document.querySelector('#view-range').textContent;
+      if (cameraReturn && elapsed === 50) {
+        const stable = expectedSiblingRow(range, before.view.start, siblingPorts[index], 550, laneCount);
+        sampleY = Math.round(stable.y + stable.height / 2 - 9);
+      }
+      const expected = expectedSiblingRow(range, before.view.start, siblingPorts[index], elapsed, laneCount);
+      return {elapsed, lit:cyan(sampleY), idle:cyan(71), sampleY, expected, snapshot:debugSnapshot()};
     });
-    returns.push({range:document.querySelector('#view-range').textContent, before, phases});
+    returns.push({range:document.querySelector('#view-range').textContent, siblingPort:siblingPorts[index], before, phases});
   }
   return {detail, returns};
 }

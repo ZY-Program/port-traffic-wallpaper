@@ -81,6 +81,9 @@ function paintLayer(ctx: CanvasRenderingContext2D, state: RenderState, layer: La
   try {
     if (viewport) mapViewport(ctx, state.layout, viewport);
     ctx.globalAlpha *= alpha;
+    // Zoomed sibling rows can extend past the canvas pipe area. Clip their
+    // backgrounds and rules as well as the traffic drawn inside `pipes()`.
+    clipTo(ctx, pipeAreaRect(state.layout));
     pipes(ctx, state.layout, rows, focus, strength, () => traffic(ctx, state, layer));
   } finally {
     ctx.restore();

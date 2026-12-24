@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { needsParentTraffic, planScene } from '../src/canvas/scene.ts';
+import { needsParentTraffic, planScene, zoomRows } from '../src/canvas/scene.ts';
 import { drawFrame } from '../src/renderer.ts';
-import { createTopView, createPortView } from '../src/ports.ts';
-import { uniformWeights } from '../src/layout.ts';
+import { createTopView, createPortView, portToLaneInView } from '../src/ports.ts';
+import { computeLaneRects, pipeAreaRect, uniformWeights } from '../src/layout.ts';
 import { recordingCanvas, initialState } from './canvas-fixture.mjs';
 
 const full = { x: 50, y: 40, width: 1000, height: 640 };
@@ -51,6 +51,134 @@ test('return from leaves keeps waves in the shrinking source, with its own hover
   assert.equal(plan.layers[1].alpha, 1);
   assert.equal(plan.layers[1].focus, 32);
   assert.deepEqual(plan.outline.area, { ...full, y: 225, height: 330 / 64 });
+});
+
+test('returning from a nonzero leaf lane maps the zoom to its parent lane', () => {
+  const state = initialState(middle);
+  const sourceHoverLane = 32;
+  const parentLane = portToLaneInView(leaves.start, middle);
+  assert.equal(parentLane, 2);
+
+  state.transition = {
+    kind: 'return', startedAt: 100, durationMs: 500,
+    fromView: leaves, toView: middle, fromWeights: uniformWeights(64),
+    startRect: full, endRect: lane, sourceHoverLane, deferFlowMigration: false,
+  };
+
+  const plan = planScene(state, 350);
+  const parent = plan.layers[0];
+  assert.equal(parent.view.id, middle.id);
+  assert.deepEqual(
+    { y: parent.rows[parentLane].y, height: parent.rows[parentLane].height },
+    { y: 60, height: 330 },
+    'the parent lane containing the child range should fill the interpolated viewport',
+  );
+  assert.ok(parent.rows[parentLane - 1].y + parent.rows[parentLane - 1].height <= 60,
+    'parent rows above the selected lane should move out of the viewport');
+  assert.ok(parent.rows[parentLane + 1].y >= 390,
+    'parent rows below the selected lane should move out of the viewport');
+  assert.equal(plan.layers[1].view.id, leaves.id);
+  assert.equal(plan.layers[1].rows[sourceHoverLane].lane, sourceHoverLane,
+    'sourceHoverLane remains an index in the child source view');
+});
+
+test('drilling zooms parent rows with one affine mapping at start, middle and end', () => {
+  const top = createTopView();
+  const state = initialState(middle);
+  const baseRows = computeLaneRects(state.layout, top, uniformWeights(top.laneCount));
+  const selectedLane = 2;
+  const selected = baseRows[selectedLane];
+  state.transition = {
+    kind: 'drill', startedAt: 100, durationMs: 500,
+    fromView: top, toView: middle, fromWeights: uniformWeights(top.laneCount),
+    startRect: { ...full, y: selected.y, height: selected.height }, endRect: full,
+    sourceHoverLane: selectedLane,
+  };
+
+  for (const now of [100, 350, 600]) {
+    const plan = planScene(state, now);
+    const parent = plan.layers[0];
+    const viewport = plan.layers[1].viewport;
+    const scale = viewport.height / selected.height;
+    assert.ok(Math.abs(parent.rows[selectedLane].y - viewport.y) < 1e-9);
+    assert.ok(Math.abs(parent.rows[selectedLane].height - viewport.height) < 1e-9);
+    for (const laneIndex of [selectedLane - 1, selectedLane + 1]) {
+      const base = baseRows[laneIndex];
+      const expectedY = laneIndex < selectedLane
+        ? viewport.y - (selected.y - base.y) * scale
+        : viewport.y + viewport.height + (base.y - selected.y - selected.height) * scale;
+      assert.ok(Math.abs(parent.rows[laneIndex].y - expectedY) < 1e-9,
+        `lane ${laneIndex} should use the selected lane's affine zoom at ${now}ms`);
+      assert.ok(Math.abs(parent.rows[laneIndex].height - base.height * scale) < 1e-9,
+        `lane ${laneIndex} should share the selected lane's scale at ${now}ms`);
+    }
+  }
+});
+
+test('zoomed parent pipes and rules are clipped to the pipe area', () => {
+  const state = initialState(middle);
+  state.transition = {
+    kind: 'return', startedAt: 100, durationMs: 500,
+    fromView: leaves, toView: middle, fromWeights: uniformWeights(64),
+    startRect: full, endRect: lane, sourceHoverLane: null, deferFlowMigration: false,
+  };
+
+  const ctx = recordingCanvas();
+  const area = pipeAreaRect(state.layout);
+  const clips = [];
+  const clipDepths = [];
+  let currentPath;
+  let pathStart;
+  let pathEnd;
+  const pipeFills = [];
+  const pipeRules = [];
+  const save = ctx.save.bind(ctx);
+  const restore = ctx.restore.bind(ctx);
+  const fillRect = ctx.fillRect.bind(ctx);
+  const stroke = ctx.stroke.bind(ctx);
+  ctx.save = () => { clipDepths.push(clips.length); save(); };
+  ctx.restore = () => {
+    restore();
+    clips.length = clipDepths.pop() ?? 0;
+  };
+  ctx.beginPath = () => { currentPath = undefined; pathStart = undefined; pathEnd = undefined; };
+  ctx.rect = (...rect) => { currentPath = rect; };
+  ctx.clip = () => { if (currentPath) clips.push(currentPath); };
+  ctx.fillRect = (x, y, width, height) => {
+    if (x === state.layout.left && width === state.layout.pipeWidth) {
+      pipeFills.push({ y, height, clips: clips.slice() });
+    }
+    fillRect(x, y, width, height);
+  };
+  ctx.moveTo = (x, y) => { pathStart = [x, y]; };
+  ctx.lineTo = (x, y) => { pathEnd = [x, y]; };
+  ctx.stroke = () => {
+    if (pathStart?.[0] === state.layout.left && pathEnd?.[0] === state.layout.right) {
+      pipeRules.push({ y: pathStart[1], clips: clips.slice() });
+    }
+    stroke();
+  };
+
+  drawFrame(ctx, state, 350);
+  const bottom = area.y + area.height;
+  const outside = row => row.y < area.y || row.y + row.height > bottom;
+  const hasAreaClip = entry => entry.clips.some(rect =>
+    rect.length === 4 && rect.every((value, index) => value === [area.x, area.y, area.width, area.height][index]));
+  assert.ok(pipeFills.some(outside), 'zoomed parent pipe fills extend beyond the base pipe area');
+  assert.ok(pipeRules.some(rule => rule.y < area.y || rule.y > bottom),
+    'zoomed parent rules extend beyond the base pipe area');
+  assert.ok(pipeFills.every(hasAreaClip), 'every pipe fill is inside a pipe-area clip');
+  assert.ok(pipeRules.every(hasAreaClip), 'every pipe rule is inside a pipe-area clip');
+});
+
+test('zoom rows preserve positive subpixel lane ratios', () => {
+  const rows = [
+    { lane: 0, y: 0, height: 0.02, start: 0, end: 0 },
+    { lane: 1, y: 0.02, height: 0.02, start: 1, end: 1 },
+  ];
+  const mapped = zoomRows(rows, 0, { x: 0, y: 10, width: 20, height: 0.01 });
+  assert.ok(Math.abs(mapped[1].height - 0.01) < 1e-9);
+  assert.ok(Math.abs(mapped[1].y - 10.01) < 1e-9);
 });
 
 test('sibling dots are already lit when zoom begins, including the first frame of a wave return', () => {
