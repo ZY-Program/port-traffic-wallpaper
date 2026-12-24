@@ -122,8 +122,8 @@ export function detailWaves() {
   return {rx:scan(131, true), tx:scan(186, false)};
 }
 
-// One 64-byte packet in each direction for 100 ms, followed by silence.
-// Keep the clock and speed jitter local to this page.
+// Keep the clock and speed jitter local to this page. Feed an ETW snapshot
+// every 100 ms, independently of how fast the browser paints in CI.
 export function sparkFixture() {
   let socket, now = 0;
   const frames = [];
@@ -136,19 +136,19 @@ export function sparkFixture() {
     close() {}
   };
 
+  window.playTraffic = (activePorts, count) => {
+    const sum = key => activePorts.reduce((total, row) => total + (row[key] ?? 0), 0);
+    const data = JSON.stringify({dataSource:'etw', rxBps:sum('rxBps'), txBps:sum('txBps'), activePorts});
+    for (let i=0; i<count; i++) {
+      if (i%2 === 0) socket.onmessage({data});
+      now += 50;
+      frames.splice(0).forEach(fn => fn(now));
+    }
+  };
+
+  // One 64-byte packet in each direction for 100 ms, followed by silence.
   window.sampleSparks = () => {
     const ctx = document.querySelector('canvas').getContext('2d');
-    function advance(packet) {
-      const bps = packet ? 640 : 0;
-      socket.onmessage({data:JSON.stringify({
-        dataSource:'etw', rxBps:bps, txBps:bps,
-        activePorts:packet ? [{port:1024, rxBps:bps, txBps:bps, rxPps:10, txPps:10}] : [],
-      })});
-      for (let i=0; i<2; i++) {
-        now += 50;
-        frames.splice(0).forEach(fn => fn(now));
-      }
-    }
 
     // 2× backing pixels. Scan the first lane at opposite ends of the canvas.
     function profile(rx) {
@@ -171,10 +171,49 @@ export function sparkFixture() {
     }
 
     function sample() {
-      advance(false);
+      window.playTraffic([], 2);
       return {rx:profile(true), tx:profile(false)};
     }
-    advance(true);
+    window.playTraffic([{port:1024, rxBps:640, txBps:640, rxPps:10, txPps:10}], 2);
     return [sample(), sample()]; // 200 ms and 300 ms
   };
+}
+
+// Enter the last lane at every level. Only after detail opens, start RX in
+// one sibling of each ancestor. Frozen snapshots cannot satisfy this test.
+export function sampleReturns() {
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const active = [65535, 65472, 64032, 9216].map(port => ({port, rxBps:1048576, rxPps:1024}));
+  for (let i=0; i<3; i++) {
+    canvas.dispatchEvent(new MouseEvent('click', {clientX:720, clientY:824}));
+    canvas.dispatchEvent(new PointerEvent('pointerleave'));
+    window.playTraffic([], 12);
+  }
+  const detail = document.querySelector('#detail-port').textContent;
+  window.playTraffic(active, 60);
+
+  // A point spawned at either edge on return cannot reach x=510..930
+  // within 550 ms. The control strip lies below the first lane, safely
+  // above the collapsing detail (initially y=104..214).
+  function cyan(y) {
+    const {data} = ctx.getImageData(510, y, 420, 19);
+    let count = 0;
+    for (let i=0; i<data.length; i+=4) {
+      if (Math.min(data[i+1], data[i+2]) > data[i]+25) count++;
+    }
+    return count;
+  }
+  const returns = [];
+  // At 1440×900, port 65472 is in row 0/64, 64032 in 8/32, 9216 in
+  // 4/32 (zero-based). Separate strips exclude light from the shrinking child.
+  for (const y of [42, 240, 142]) {
+    window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+    const phases = [1, 4, 6].map(frames => { // 50, 250 and 550 ms
+      window.playTraffic(active, frames);
+      return {lit:cyan(y), idle:cyan(71)};
+    });
+    returns.push({range:document.querySelector('#view-range').textContent, phases});
+  }
+  return {detail, returns};
 }

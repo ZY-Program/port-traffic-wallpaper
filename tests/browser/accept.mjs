@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {inBrowser} from './chromium.mjs';
-import {fixture, wavePixels, detailWaves, sparkFixture} from './fixture.mjs';
+import {fixture, wavePixels, detailWaves, sparkFixture, sampleReturns} from './fixture.mjs';
 
 const output = resolve(process.argv[2] ?? 'dist/wallpaper');
 const manifest = JSON.parse(await readFile(join(output,'project.json'), 'utf8'));
@@ -65,9 +65,17 @@ await inBrowser(async (send, errors) => {
     }
   }
   assert.ok(sparks[1].rx.head > sparks[0].rx.head && sparks[1].tx.head < sparks[0].tx.head, 'Unexpected spark motion');
-  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
   await send('Emulation.setDeviceMetricsOverride', {...viewport, deviceScaleFactor:1});
+  // Changing only the pixel ratio doesn't guarantee a window resize event.
+  await evaluate("window.dispatchEvent(new Event('resize'))");
+  assert.equal(await evaluate("document.querySelector('canvas').width"), 1440);
+  const {detail:port, returns} = await evaluate('(' + sampleReturns + ')()');
+  assert.equal(port, '65535');
+  assert.deepEqual(returns.map(frame => frame.range), ['RANGE 65472-65535', 'RANGE 63488-65535', 'RANGE 0-65535']);
+  assert.ok(returns.every(({phases}) => phases.every(p => p.lit >= 5 && p.idle === 0)),
+    'Unexpected sibling traffic on return at 50, 250, 550 ms: ' + JSON.stringify(returns));
 
+  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
   await send('Page.addScriptToEvaluateOnNewDocument', {source:'(' + fixture + ')()'});
   await send('Page.navigate', {url:url.href});
   await expectText('#status-label','LIVE');
@@ -166,4 +174,4 @@ await inBrowser(async (send, errors) => {
   assert.equal(await evaluate('typeof window.__firewallWallpaperDebug'), 'undefined');
   assert.deepEqual(errors, []);
 });
-console.log('PASS | file: wallpaper, thin duplex sparks, 65535 drill-down, hover rates and waves, process detail, estimates, idle and one-packet RX, back, reconnect, resume');
+console.log('PASS | file: wallpaper, thin duplex sparks, 65535 drill-down, sibling traffic on all returns, hover rates and waves, process detail, estimates, idle and one-packet RX, back, reconnect, resume');
