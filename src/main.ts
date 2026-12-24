@@ -5,6 +5,7 @@ import { connectMetrics, createMetricsState, updateMetrics } from './metrics.ts'
 import { createHud } from './hud.ts';
 import { Navigation } from './navigation.ts';
 import { Motion } from './motion.ts';
+import { needsParentTraffic } from './canvas/scene.ts';
 import { drawFrame } from './renderer.ts';
 
 import { attachEnhanced } from './enhanced/switch.ts';
@@ -61,11 +62,12 @@ function mount() {
     last = now;
     updateMetrics(state, delta, changed, now);
     nav.tick(now, delta);
-    motion.step(delta, nav.layout, nav.target, state, !!nav.transition?.deferFlowMigration);
     const { layout, currentView, laneWeights, hoverLane, transition, detailView } = nav;
+    motion.step(delta, layout, nav.target, state, !!transition?.deferFlowMigration,
+      needsParentTraffic(transition, detailView));
     drawFrame(ctx, {
       layout, currentView, laneWeights, hoverLane, transition, detailView,
-      particles: motion.particles, portWaves: motion.portWaves,
+      particles: motion.particles, portWaves: motion.portWaves, parent: motion.parent,
     }, now);
     canvas.style.cursor = hoverLane === null ? 'default' : 'pointer';
     hud(state, currentView, hoverLane);

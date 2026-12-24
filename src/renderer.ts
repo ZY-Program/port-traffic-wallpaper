@@ -3,11 +3,15 @@ import { paintParticle, paintWave } from './canvas/light.ts';
 import { planScene, type Layer, type ViewState } from './canvas/scene.ts';
 import { pipeAreaRect } from './layout.ts';
 import { usesPortWaves } from './ports.ts';
-import type { Layout, Particle, PortWave } from './types.ts';
+import type { Layout, Particle, PortView, PortWave } from './types.ts';
 
-export type RenderState = ViewState & {
+type Traffic = {
   particles: readonly Particle[];
   portWaves: readonly PortWave[];
+};
+
+export type RenderState = ViewState & Traffic & {
+  parent?: Traffic & { view: PortView };
 };
 
 function highlight(layer: Layer, flow: Particle | PortWave) {
@@ -32,8 +36,12 @@ function particleY(layout: Layout, layer: Layer, point: Particle) {
 
 function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer) {
   if (layer.flow === 'hidden') return;
-  const { layout, particles, portWaves } = state;
   const { view, rows } = layer;
+  const { layout, parent } = state;
+  const siblings = parent?.view.id === view.id ? parent : undefined;
+  const source = layer.flow === 'parent' ? siblings : state;
+  if (!source) return;
+  const { particles, portWaves } = source;
   ctx.save();
   try {
     clipTo(ctx, pipeAreaRect(layout));

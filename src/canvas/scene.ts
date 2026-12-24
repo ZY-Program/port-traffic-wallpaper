@@ -18,7 +18,7 @@ export type Layer = {
   viewport?: Rect;
   focus: number | null;
   strength: number;
-  flow: 'hidden' | 'fixed' | 'migrating' | 'deferred';
+  flow: 'hidden' | 'parent' | 'fixed' | 'migrating' | 'deferred';
   progress?: number;
   hiddenPort?: number;
 };
@@ -31,6 +31,12 @@ type Scene = {
 
 function progressOf({ startedAt, durationMs }: { startedAt: number; durationMs: number }, now: number) {
   return durationMs > 0 ? easeInOutCubic(clamp((now - startedAt) / durationMs, 0, 1)) : 1;
+}
+
+// A dot-to-dot return has already reunited siblings in the active view.
+export function needsParentTraffic(transition: ViewTransition | null, detail: PortDetailViewState | null) {
+  return transition?.kind === 'drill' || !!transition?.deferFlowMigration ||
+    detail?.mode === 'entering' || detail?.mode === 'exiting';
 }
 
 export function planScene(state: ViewState, now: number): Scene {
@@ -60,6 +66,7 @@ function planZoom(layout: Layout, current: Layer, change: ViewTransition, now: n
   let area = viewport;
   let layers: Layer[];
   if (kind === 'drill') {
+    old.flow = 'parent';
     old.alpha *= 0.36;
     next.viewport = viewport;
     next.alpha = 0.35 + t * 0.65;
@@ -67,6 +74,8 @@ function planZoom(layout: Layout, current: Layer, change: ViewTransition, now: n
   } else {
     old.viewport = viewport;
     if (deferFlowMigration) {
+      next.flow = 'parent';
+      next.progress = undefined;
       old.alpha = 1;
       old.flow = 'deferred';
       old.focus = sourceHoverLane;
@@ -100,7 +109,7 @@ function planDetail(layout: Layout, current: Layer, detail: PortDetailViewState,
     selected.alpha = 0.35 + t * 0.65;
     const previous: Layer = {
       view: sourceView, rows: computeLaneRects(layout, sourceView, sourceWeights),
-      alpha: 0.36 * (1 - t), focus: null, strength: 0, flow: 'hidden',
+      alpha: 0.36 * (1 - t), focus: null, strength: 0, flow: 'parent', hiddenPort: detail.port,
     };
     return { rows, layers: [previous, selected] };
   }
@@ -109,7 +118,7 @@ function planDetail(layout: Layout, current: Layer, detail: PortDetailViewState,
   return {
     rows,
     layers: [
-      { ...current, focus: null, alpha: 0.38 + t * 0.62, hiddenPort: detail.port },
+      { ...current, flow: 'parent', focus: null, alpha: 0.38 + t * 0.62, hiddenPort: detail.port },
       selected,
     ],
   };

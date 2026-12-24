@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planScene } from '../src/canvas/scene.ts';
+import { needsParentTraffic, planScene } from '../src/canvas/scene.ts';
 import { drawFrame } from '../src/renderer.ts';
 import { createTopView, createPortView } from '../src/ports.ts';
 import { uniformWeights } from '../src/layout.ts';
@@ -20,7 +20,7 @@ test('zoom maps a migrating particle in screen space and fades the two old rules
   };
   const midpoint = planScene(state, 350);
   assert.deepEqual(midpoint.outline, { area: { ...full, y: 60, height: 330 }, strength: 0.5 });
-  assert.equal(midpoint.layers[0].flow, 'hidden');
+  assert.equal(midpoint.layers[0].flow, 'parent');
   assert.equal(midpoint.layers[1].flow, 'migrating');
   assert.deepEqual(planScene(state, 0).layers[1].viewport, lane);
   assert.deepEqual(planScene(state, 700).layers[1].viewport, full);
@@ -53,6 +53,62 @@ test('return from leaves keeps waves in the shrinking source, with its own hover
   assert.deepEqual(plan.outline.area, { ...full, y: 225, height: 330 / 64 });
 });
 
+test('sibling dots are already lit when zoom begins, including the first frame of a wave return', () => {
+  const top = createTopView();
+  const state = initialState(middle);
+  const dot = {
+    viewId: top.id, port: 2048, direction: 'rx', lane: 1, portT: 0,
+    x: 425, age: 1, life: 2, trail: 90, intensity: 1, radius: 1,
+    transitionFromY: null, transitionSourceHoverAmount: 0,
+  };
+  state.transition = {
+    kind: 'drill', startedAt: 100, durationMs: 500, fromView: top, toView: middle,
+    fromWeights: uniformWeights(32), startRect: lane, endRect: full, sourceHoverLane: 2,
+  };
+  state.particles = [{ ...dot, viewId: middle.id, port: 4224, lane: 2, x: 300 }];
+  state.parent = { view: top, particles: [dot], portWaves: [] };
+  function heads(now) {
+    const ctx = recordingCanvas();
+    const lit = [];
+    ctx.arc = x => { if (ctx.globalAlpha > 0) lit.push(x); };
+    drawFrame(ctx, state, now);
+    return lit;
+  }
+  assert.ok(needsParentTraffic(state.transition, null));
+  assert.deepEqual(heads(100), [425, 300]);
+  assert.deepEqual(heads(600), [300]);
+
+  state.transition = {
+    kind: 'return', startedAt: 700, durationMs: 500, fromView: leaves, toView: middle,
+    fromWeights: uniformWeights(64), startRect: full, endRect: lane, sourceHoverLane: null,
+    deferFlowMigration: true,
+  };
+  state.particles = [];
+  state.portWaves = [{ viewId: leaves.id, direction: 'tx', port: 4224, lane: 0,
+    x: 500, length: 80, intensity: 0.7 }];
+  assert.ok(needsParentTraffic(state.transition, null));
+  assert.deepEqual(heads(700), [], 'a stale parent is ignored');
+  state.parent = { view: middle, particles: [{ ...dot, viewId: middle.id, port: 4160 }], portWaves: [] };
+  assert.deepEqual(heads(700), [425]);
+  assert.deepEqual(heads(950), [425]);
+  const ctx = recordingCanvas();
+  drawFrame(ctx, state, 700);
+  assert.equal(ctx.fills.filter(([, , width]) => width === 80).length, 1);
+
+  state.currentView = top;
+  state.particles = [dot, { ...dot, port: 4096, lane: 2, x: 300 }];
+  state.portWaves = [];
+  state.transition = {
+    ...state.transition, fromView: middle, fromWeights: uniformWeights(32), toView: top,
+    deferFlowMigration: false,
+  };
+  assert.equal(needsParentTraffic(state.transition, null), false);
+  assert.deepEqual(heads(700), [425, 300], 'ordinary returns already include the siblings');
+  state.transition = null;
+  assert.equal(needsParentTraffic(null, null), false);
+  assert.deepEqual(heads(1300), [425, 300]);
+});
+
 test('detail transitions never double-stroke the focus or double paint its traffic', () => {
   const state = initialState(leaves);
   const view = createPortView(4224, 4224, 1, 1, 3);
@@ -67,14 +123,20 @@ test('detail transitions never double-stroke the focus or double paint its traff
     viewId: view.id, direction: 'tx', port: 4224, lane: 0,
     x: 500, length: 80, intensity: 0.7,
   };
-  state.portWaves = [wave, { ...wave, viewId: leaves.id }];
+  state.portWaves = [wave];
+  state.parent = { view: leaves, particles: [], portWaves: [
+    { ...wave, viewId: leaves.id },
+    { ...wave, viewId: leaves.id, port: 4225, lane: 1, length: 90 },
+  ] };
   for (const mode of ['entering', 'open', 'exiting']) {
     state.detailView.mode = mode;
+    assert.equal(needsParentTraffic(null, state.detailView), mode !== 'open');
     const ctx = recordingCanvas();
-    const rows = drawFrame(ctx, state, 200);
+    const rows = drawFrame(ctx, state, mode === 'exiting' ? 0 : 200);
     assert.equal(rows.length, 64, 'hit testing still belongs to the source view');
     assert.equal(ctx.boldLines.length, 2, mode);
     assert.equal(ctx.fills.filter(([, , width]) => width === 80).length, 1, mode);
+    assert.equal(ctx.fills.filter(([, , width]) => width === 90).length, mode === 'open' ? 0 : 1, mode);
     assert.equal(ctx.stack.length, 0);
   }
 });
