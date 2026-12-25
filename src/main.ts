@@ -17,7 +17,10 @@ function mount() {
   const canvas = document.querySelector('canvas')!;
   const ctx = canvas.getContext('2d', {alpha:false})!;
   const root = document.getElementById('app')!;
-  const enhanced = attachEnhanced(root, url);
+  const bottomRight = document.createElement('div');
+  bottomRight.id = 'bottom-right-controls';
+  root.append(bottomRight);
+  const enhanced = attachEnhanced(root, url, bottomRight);
   const details = attachDetails(root);
   const hud = createHud();
   const motion = new Motion();
@@ -82,6 +85,7 @@ function mount() {
     disconnect();
     details.dispose();
     enhanced.dispose();
+    bottomRight.remove();
   };
 }
 
