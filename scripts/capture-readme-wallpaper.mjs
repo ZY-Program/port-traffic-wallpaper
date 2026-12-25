@@ -22,21 +22,21 @@ function inject(){
     const rxPps=Math.round(rx*1024/(775+random()*650)),txPps=Math.round(tx*1024/(325+random()*925));
     map.set(port,{port,tcpConnections:1,udpEndpoints:0,connectionCount:1,rxBps:rx*1024,txBps:tx*1024,rxPps,txPps});
   }
-  for (const lane of [0,1,3,4,5,7,9,11,12,14,15,16,18,19,20,22,23,25,27,28,29,31]){
-    const n=1+(random()*3|0);
+  for (const lane of [3,8,14,23,24]){
+    const n=1;
     for(let i=0;i<n;i++){
       const kind=random();
-      track(lane*2048+Math.floor(100+random()*1800),kind<.38?0:Math.floor(32+random()*640),kind>.62?0:Math.floor(16+random()*360));
+      track(lane*2048+Math.floor(100+random()*1800),kind<.34?0:Math.floor(12+random()*90),kind>.66?0:Math.floor(8+random()*60));
     }
   }
   for (const start of [16384,49152]){
-    for (const lane of [1,3,4,6,8,9,11,12,14,16,17,19,22,23,25,27,29,30]){
+    for (const lane of [3,12,20,29]){
       const kind=random();
-      track(start+64*lane+Math.floor(6+random()*52),kind<.39?0:Math.floor(80+random()*900),kind>.66?0:Math.floor(14+random()*300));
+      track(start+64*lane+Math.floor(6+random()*52),kind<.34?0:Math.floor(18+random()*100),kind>.66?0:Math.floor(10+random()*70));
     }
   }
-  for (const idx of [2,6,10,12,21,25,31,37,38,43,49,52,56,61]){
-    track(49984+idx,idx%3===1?0:Math.floor(64+random()*780),idx%3===0?0:Math.floor(48+random()*240));
+  for (const idx of [6,18,31,43,56]){
+    track(49984+idx,idx%3===1?0:Math.floor(14+random()*100),idx%3===0?0:Math.floor(10+random()*65));
   }
   track(50000,3328,512);
   const target=map.get(50000);
