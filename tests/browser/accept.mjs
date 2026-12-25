@@ -72,6 +72,10 @@ await inBrowser(async (send, errors) => {
   // Changing only the pixel ratio doesn't guarantee a window resize event.
   await evaluate("window.dispatchEvent(new Event('resize'))");
   assert.equal(await evaluate("document.querySelector('canvas').width"), 1440);
+  assert.equal(await evaluate("document.querySelectorAll('#debug-menu-toggle').length"), 0, 'the ETW switch refresh must not add a debug menu button');
+  assert.equal(await evaluate("document.querySelectorAll('#bottom-right-controls > *').length"), 1, 'the bottom-right group contains only the ETW control');
+  assert.equal(await evaluate("Math.round(document.querySelector('#enhanced-toggle').getBoundingClientRect().height)"), 21);
+  assert.equal(await evaluate("Math.round(document.querySelector('#enhanced-control').getBoundingClientRect().right)"), 1408);
   const {detail:port, returns} = await evaluate('(' + sampleReturns + ')()');
   assert.equal(port, '65535');
   assert.deepEqual(returns.map(frame => frame.range), ['RANGE 65472-65535', 'RANGE 63488-65535', 'RANGE 0-65535']);
