@@ -1,7 +1,7 @@
 import './switch.css';
 import { createToggle } from './command.ts';
 
-export function attachEnhanced(root: HTMLElement, wsUrl: string) {
+export function attachEnhanced(root: HTMLElement, wsUrl: string, host: HTMLElement = root) {
   const control = document.createElement('div');
   control.id = 'enhanced-control';
   const button = document.createElement('button');
@@ -12,7 +12,7 @@ export function attachEnhanced(root: HTMLElement, wsUrl: string) {
   label.id = 'enhanced-label';
   label.setAttribute('role', 'status');
   control.append(button, label);
-  root.append(control);
+  host.append(control);
 
   const mode = createToggle(wsUrl, state => {
     control.dataset.state = state.status;

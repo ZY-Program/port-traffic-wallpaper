@@ -1,18 +1,26 @@
 import { MAX_PARTICLES, MAX_PORT_WAVES } from './constants.ts';
 import { clamp } from './math.ts';
 import { Emissions, logLevel, travelSpeed, type MotionInput } from './motion/emissions.ts';
-import { portToLaneInView, usesPortWaves } from './ports.ts';
+import { createTopView, portToLaneInView, usesPortWaves } from './ports.ts';
 import type { ActivePort, Direction, LaneRect, Layout, Particle, PortView, PortWave } from './types.ts';
 
 export type { MotionInput } from './motion/emissions.ts';
 
-// A single flight holds both shapes. Reuse its motion and trail when switching views.
-type Flight = Particle & PortWave & { fadeLeft: number };
-const sourceFadeSeconds = 0.42;
+// Both shapes follow the same path. Hidden flights keep their launch parameters
+// and can skip any number of frames without integrating x or age.
+type Flight = Particle & PortWave & {
+  bornAt: number;
+  origin: number;
+  fadeAt: number;
+  brightness: number;
+};
+const sourceFadeMs = 420;
+const hiddenSweepMs = 1000;
 
 function newFlight(): Flight {
   return {
-    fadeLeft: 0, direction: 'rx', port: 0, viewId: '', lane: 0, portT: 0,
+    bornAt: 0, origin: 0, fadeAt: Infinity, brightness: 0,
+    direction: 'rx', port: 0, viewId: '', lane: 0, portT: 0,
     x: 0, speed: 0, trail: 0, length: 0, radius: 0,
     age: 0, life: 0, intensity: 0, transitionFromY: null, transitionSourceHoverAmount: 0,
   };
@@ -28,88 +36,172 @@ function position(flight: Flight, view: PortView, lane: number) {
 function sourceY(flight: Flight, rect: LaneRect | undefined, wave: boolean) {
   if (!rect) return null;
   if (wave) return rect.y + rect.height / 2;
-  // Match the inset used to draw the source lane before zooming.
   const inset = clamp(rect.height * 0.08, 0.35, 2);
   return rect.y + inset + flight.portT * Math.max(1, rect.height - 2 * inset);
 }
 
+// Drilling must not consume random draws from the parent. A local stream also
+// keeps successive sibling returns reproducible with a fixed animation clock.
+function childRandom(view: PortView, timeMs: number) {
+  let seed = Math.imul(view.start + 1, 2654435761) ^ view.depth ^ Math.round(timeMs);
+  return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+class Field {
+  view: PortView;
+  readonly random: () => number;
+  readonly scheduler: Emissions;
+  readonly particles: Flight[] = [];
+  readonly portWaves: Flight[] = [];
+  sweepAt = 0;
+
+  constructor(view: PortView, random: () => number, scheduler = new Emissions()) {
+    this.view = view;
+    this.random = random;
+    this.scheduler = scheduler;
+  }
+
+  get active() { return usesPortWaves(this.view) ? this.portWaves : this.particles; }
+  get limit() { return usesPortWaves(this.view) ? MAX_PORT_WAVES : MAX_PARTICLES; }
+}
+
 export class Motion {
   private source?: MotionInput['dataSource'];
-  private readonly scheduler = new Emissions();
   private readonly pool: Flight[] = [];
-  private readonly dots: Flight[] = [];
-  private readonly waves: Flight[] = [];
-  private readonly random: () => number;
+  private readonly ancestors: Field[] = [];
+  private current: Field;
+  private timeMs = 0;
+  private layout?: Layout;
+  private visibleParent?: Field;
 
   constructor(random = Math.random) {
-    this.random = random;
+    this.current = new Field(createTopView(), random);
   }
 
   // The renderer borrows these arrays for one frame. Only Motion mutates them.
-  get particles(): Particle[] { return this.dots; }
-  get portWaves(): PortWave[] { return this.waves; }
+  get particles(): Particle[] { return this.current.particles; }
+  get portWaves(): PortWave[] { return this.current.portWaves; }
+  get parent(): Pick<Field, 'view' | 'particles' | 'portWaves'> | undefined {
+    return this.visibleParent;
+  }
 
-  step(delta: number, layout: Layout, view: PortView, state: MotionInput, paused: boolean) {
-    if (!(delta > 0 && Number.isFinite(delta))) return;
+  step(delta: number, layout: Layout, view: PortView, state: MotionInput, paused: boolean, showParent = false) {
+    const parent = this.ancestors[this.ancestors.length - 1];
+    this.visibleParent = showParent ? parent : undefined;
+    // On the deferred wave return, navigation already targets the parent.
+    // The child's waves still occupy the shrinking viewport until migrate().
+    if (!paused && this.current.view.id !== view.id) this.current.view = view;
+    const resized = this.layout?.left !== layout.left || this.layout.right !== layout.right;
+    // Discard old off-screen flights before a wider window could expose them again.
+    if (resized && this.layout) {
+      for (const field of this.ancestors) this.update(field, false);
+    }
+    this.layout = layout;
+    if (!(delta > 0 && Number.isFinite(delta))) {
+      if (this.visibleParent) this.update(this.visibleParent, true);
+      return;
+    }
+
     if (state.connected && this.source !== state.dataSource) {
-      // Never let estimates cross the full screen under a measured label.
-      for (const flight of this.dots) flight.fadeLeft ||= sourceFadeSeconds;
-      for (const flight of this.waves) flight.fadeLeft ||= sourceFadeSeconds;
+      for (const field of [...this.ancestors, this.current]) {
+        for (const flight of field.active) flight.fadeAt = Math.min(flight.fadeAt, this.timeMs);
+      }
       this.source = state.dataSource;
     }
-    if (paused) {
-      this.scheduler.reset();
-    } else {
-      this.scheduler.step(delta, view, state, (port, direction, level, count) => {
-        this.emit(layout, view, state, port, direction, level, count);
-      }, layout.pipeWidth);
+
+    this.timeMs += delta * 1000;
+    // Schedule the whole parent so its density, clock phases and frame budget
+    // match an uninterrupted run. Its selected range belongs to the child.
+    for (let i = 0; i < this.ancestors.length; i++) {
+      const field = this.ancestors[i];
+      const child = this.ancestors[i + 1] ?? this.current;
+      this.schedule(field, state, layout, delta, child.view);
+      const visible = field === this.visibleParent;
+      if (visible || resized || this.timeMs >= field.sweepAt || field.active.length > field.limit) {
+        this.update(field, visible);
+      }
     }
-    this.advance(this.dots, MAX_PARTICLES, delta, layout);
-    this.advance(this.waves, MAX_PORT_WAVES, delta, layout);
+    if (paused) this.current.scheduler.reset();
+    else this.schedule(this.current, state, layout, delta);
+    this.update(this.current, true);
   }
 
   migrate(to: PortView, sourceRects: LaneRect[], preserveY: boolean, sourceHoverLane: number | null) {
-    const asWaves = usesPortWaves(to);
-    const destination = asWaves ? this.waves : this.dots;
-    const limit = asWaves ? MAX_PORT_WAVES : MAX_PARTICLES;
-    // Visit the destination first to avoid visiting converted flights twice.
-    for (const source of [destination, asWaves ? this.dots : this.waves]) {
-      let write = source === destination ? 0 : destination.length;
-      for (const flight of source) {
-        const lane = portToLaneInView(flight.port, to);
-        if (lane === null) {
-          this.recycle(flight);
-          continue;
-        }
-        flight.transitionFromY = preserveY && !asWaves
-          ? sourceY(flight, sourceRects[flight.lane], source === this.waves) : null;
-        flight.transitionSourceHoverAmount = flight.lane === sourceHoverLane ? 1 : 0;
-        position(flight, to, lane);
-        destination[write++] = flight;
-      }
-      destination.length = write;
-      if (source !== destination) source.length = 0;
+    const from = this.current;
+    const parent = this.ancestors[this.ancestors.length - 1];
+    this.visibleParent = undefined;
+    const returning = parent?.view.id === to.id;
+    if (returning) {
+      this.ancestors.pop();
+      this.current = parent;
+      this.update(parent, true);
+    } else {
+      this.ancestors.push(from);
+      this.current = new Field(to, childRandom(to, this.timeMs), from.scheduler.fork(to));
     }
-    if (destination.length > limit) {
-      for (const flight of destination.splice(0, destination.length - limit)) this.recycle(flight);
+
+    // Transfer ownership, never clone a flight. The restored siblings already
+    // have their own row coordinates and must not interpolate from child rows.
+    const target = this.current.active;
+    const source = from.active;
+    let write = 0;
+    const migrated: Flight[] = [];
+    for (const flight of source) {
+      const lane = portToLaneInView(flight.port, to);
+      if (lane === null) {
+        flight.transitionFromY = null;
+        flight.transitionSourceHoverAmount = 0;
+        source[write++] = flight;
+        continue;
+      }
+      flight.transitionFromY = preserveY && !usesPortWaves(to)
+        ? sourceY(flight, sourceRects[flight.lane], usesPortWaves(from.view)) : null;
+      flight.transitionSourceHoverAmount = flight.lane === sourceHoverLane ? 1 : 0;
+      position(flight, to, lane);
+      migrated.push(flight);
+    }
+    source.length = write;
+    if (returning) {
+      // The parent was kept alive while the child was visible. Its sibling
+      // flights are the reference stream and must never be evicted by a busy
+      // selected lane returning from the child. Only the migrated set may be
+      // sampled when the two views together exceed the parent's budget.
+      const available = Math.max(0, this.current.limit - target.length);
+      this.thinMerged(migrated, available);
+      target.push(...migrated);
+      target.sort((a, b) => a.bornAt - b.bornAt);
+    } else {
+      target.push(...migrated);
+      this.trim(this.current);
     }
   }
 
   clearHints() {
-    for (const flight of this.dots) {
+    for (const flight of this.current.active) {
       flight.transitionFromY = null;
       flight.transitionSourceHoverAmount = 0;
     }
-    for (const flight of this.waves) flight.transitionSourceHoverAmount = 0;
+  }
+
+  private schedule(field: Field, state: MotionInput, layout: Layout, delta: number, child?: PortView) {
+    field.scheduler.step(delta, field.view, state, (port, direction, level, count) => {
+      if (child && port.port >= child.start && port.port <= child.end) {
+        // Consume the sibling stream's two jitter draws per scheduled launch.
+        for (let i = 0; i < count * 2; i++) field.random();
+        return;
+      }
+      this.emit(field, layout, state, port, direction, level, count, this.timeMs - delta * 1000);
+    }, layout.pipeWidth);
   }
 
   private emit(
-    layout: Layout, view: PortView, state: MotionInput, port: ActivePort,
-    direction: Direction, level: number, count: number,
+    field: Field, layout: Layout, state: MotionInput, port: ActivePort,
+    direction: Direction, level: number, count: number, bornAt: number,
   ) {
+    const view = field.view;
     const lane = portToLaneInView(port.port, view);
     if (lane === null) return;
-    const active = usesPortWaves(view) ? this.waves : this.dots;
+    const active = field.active;
     const etw = state.dataSource === 'etw';
     const packets = etw ? logLevel(direction === 'rx' ? port.rxPps : port.txPps, state.adaptivePortPps) : 0;
     const bytes = direction === 'rx' ? port.rxAvgPacketBytes : port.txAvgPacketBytes;
@@ -122,14 +214,14 @@ export class Motion {
       flight.direction = direction;
       flight.port = port.port;
       position(flight, view, lane);
-      flight.x = direction === 'rx' ? layout.left : layout.right;
-      flight.speed = travelSpeed(level) * (0.88 + this.random() * 0.24);
-      flight.trail = flight.length = trail + this.random() * (etw ? 10 : 12);
+      flight.bornAt = bornAt;
+      flight.origin = direction === 'rx' ? layout.left : layout.right;
+      flight.speed = travelSpeed(level) * (0.88 + field.random() * 0.24);
+      flight.trail = flight.length = trail + field.random() * (etw ? 10 : 12);
       flight.radius = radius;
-      flight.age = 0;
-      flight.fadeLeft = 0;
+      flight.fadeAt = Infinity;
       flight.life = (layout.pipeWidth + 120) / flight.speed + 0.8;
-      flight.intensity = intensity;
+      flight.brightness = intensity;
       flight.transitionFromY = null;
       flight.transitionSourceHoverAmount = 0;
       active.push(flight);
@@ -140,28 +232,58 @@ export class Motion {
     if (this.pool.length < MAX_PARTICLES) this.pool.push(flight);
   }
 
-  private advance(active: Flight[], limit: number, delta: number, layout: Layout) {
-    const overflow = active.length - limit;
-    let write = 0;
-    for (let i = 0; i < active.length; i++) {
-      const flight = active[i];
-      if (flight.fadeLeft > 0) {
-        if (delta >= flight.fadeLeft) {
-          this.recycle(flight);
-          continue;
-        }
-        flight.intensity *= 1 - delta / flight.fadeLeft;
-        flight.fadeLeft -= delta;
-      }
-      flight.age += delta;
-      flight.x += (flight.direction === 'rx' ? 1 : -1) * flight.speed * delta;
-      if (i < overflow || flight.age >= flight.life ||
-          flight.x <= layout.left - 80 || flight.x >= layout.right + 80) {
+  private thinMerged(active: Flight[], limit: number) {
+    const size = active.length;
+    if (size <= limit) return;
+    if (limit <= 0) {
+      for (const flight of active) this.recycle(flight);
+      active.length = 0;
+      return;
+    }
+    let credit = Math.floor(size / 2);
+    let kept = 0;
+    for (const flight of active) {
+      credit += limit;
+      if (credit < size) {
         this.recycle(flight);
-      } else {
-        active[write++] = flight;
+        continue;
       }
+      credit -= size;
+      active[kept++] = flight;
+    }
+    active.length = kept;
+  }
+
+  private trim(field: Field) {
+    const active = field.active;
+    const overflow = active.length - field.limit;
+    if (overflow > 0) {
+      for (const flight of active.splice(0, overflow)) this.recycle(flight);
+    }
+  }
+
+  private update(field: Field, visible: boolean) {
+    const layout = this.layout;
+    if (!layout) return;
+    const active = field.active;
+    field.sweepAt = this.timeMs + hiddenSweepMs;
+    let write = 0;
+    for (const flight of active) {
+      const age = (this.timeMs - flight.bornAt) / 1000;
+      const x = flight.origin + (flight.direction === 'rx' ? 1 : -1) * flight.speed * age;
+      const fade = Math.max(0, this.timeMs - flight.fadeAt);
+      if (fade >= sourceFadeMs || age >= flight.life || x <= layout.left - 80 || x >= layout.right + 80) {
+        this.recycle(flight);
+        continue;
+      }
+      if (visible) {
+        flight.x = x;
+        flight.age = age;
+        flight.intensity = flight.brightness * (1 - fade / sourceFadeMs);
+      }
+      active[write++] = flight;
     }
     active.length = write;
+    this.trim(field);
   }
 }

@@ -3,11 +3,15 @@ import { paintParticle, paintWave } from './canvas/light.ts';
 import { planScene, type Layer, type ViewState } from './canvas/scene.ts';
 import { pipeAreaRect } from './layout.ts';
 import { usesPortWaves } from './ports.ts';
-import type { Layout, Particle, PortWave } from './types.ts';
+import type { Layout, Particle, PortView, PortWave } from './types.ts';
 
-export type RenderState = ViewState & {
+type Traffic = {
   particles: readonly Particle[];
   portWaves: readonly PortWave[];
+};
+
+export type RenderState = ViewState & Traffic & {
+  parent?: Traffic & { view: PortView };
 };
 
 function highlight(layer: Layer, flow: Particle | PortWave) {
@@ -32,8 +36,12 @@ function particleY(layout: Layout, layer: Layer, point: Particle) {
 
 function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer) {
   if (layer.flow === 'hidden') return;
-  const { layout, particles, portWaves } = state;
   const { view, rows } = layer;
+  const { layout, parent } = state;
+  const siblings = parent?.view.id === view.id ? parent : undefined;
+  const source = layer.flow === 'parent' ? siblings : state;
+  if (!source) return;
+  const { particles, portWaves } = source;
   ctx.save();
   try {
     clipTo(ctx, pipeAreaRect(layout));
@@ -46,9 +54,19 @@ function traffic(ctx: CanvasRenderingContext2D, state: RenderState, layer: Layer
     } else {
       // During zoom a CSS row no longer maps directly to device pixels.
       const pixelRatio = layer.viewport ? 0 : layout.dpr;
+      const layerAlpha = layer.alpha;
+      const baseAlpha = ctx.globalAlpha;
       for (const point of particles) {
         if (point.viewId !== view.id || !rows[point.lane]) continue;
+        // Return transitions reunite selected child particles with the parent
+        // layer. They already had their full brightness before the return, so
+        // the parent layer's fade must not dim them for the first frame.
+        const migrated = layer.flow === 'migrating' && point.transitionFromY !== null;
+        ctx.globalAlpha = migrated && layerAlpha > 0
+          ? Math.min(1, baseAlpha / layerAlpha)
+          : baseAlpha;
         paintParticle(ctx, point, particleY(layout, layer, point), highlight(layer, point), pixelRatio);
+        ctx.globalAlpha = baseAlpha;
       }
     }
   } finally {
@@ -63,6 +81,9 @@ function paintLayer(ctx: CanvasRenderingContext2D, state: RenderState, layer: La
   try {
     if (viewport) mapViewport(ctx, state.layout, viewport);
     ctx.globalAlpha *= alpha;
+    // Zoomed sibling rows can extend past the canvas pipe area. Clip their
+    // backgrounds and rules as well as the traffic drawn inside `pipes()`.
+    clipTo(ctx, pipeAreaRect(state.layout));
     pipes(ctx, state.layout, rows, focus, strength, () => traffic(ctx, state, layer));
   } finally {
     ctx.restore();

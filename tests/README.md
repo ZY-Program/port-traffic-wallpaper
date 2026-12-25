@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | A01 | 对每个 16 位端口取高 5 位、中 5 位、低 6 位，对应三层行号。非法端口不能进入第 0 行。 | [全量位分解](partition.test.mjs)、[消息反例](metrics.protocol.test.mjs) |
 | A02 | 悬停放大，末行依次进入 63488–65535、65472–65535、65535。末层上半青色显示接收、下半紫色显示发送，两次像素采样应变化。 | [真实浏览器](browser/README.md)、[转场](canvas-scene.test.mjs) |
-| A03 | 停流后该方向不新增对象，已有对象继续移动。源切换无积压，重复返回与缩放不会画两份详情。 | [发射预算](motion-emissions.test.mjs)、[迁移](motion.test.mjs)、[导航](navigation.test.mjs) |
+| A03 | 停流后该方向不新增对象，已有对象继续移动。源切换无积压，延迟返回不会继续发射子层光波。上钻首帧与转场结束时，未选中管道的数量和轨迹都与一直停留父层的对照一致，迁移粒子保持亮度。重复返回与缩放不会画两份详情。 | [发射预算](motion-emissions.test.mjs)、[迁移](motion.test.mjs)、[返回连续性](return-continuity.test.mjs)、[高负载返回](return-highload.test.mjs)、[暂停返回](motion-paused.test.mjs)、[导航](navigation.test.mjs) |
 | A04 | 标准模式按全网卡活动数分配估算，增强模式读取目标行实测值。详情按本地端口、进程和连接展示，排除外端口及不同 PID。 | [汇总](aggregate.test.mjs)、[详情](detail.test.mjs)、[旧版差分](differential/README.md) |
 | A05 | 新旧配置、错误文件、端点过滤和计数器复位可重放。按采样周期过期，坏 JSON 不续期，网卡异常仍保留控制状态。 | [采样层](Sampling/Program.cs)、[配置](Sampling/ConfigTests.cs)、[状态](metrics.state.test.mjs)、[连接](metrics.socket.test.mjs) |
 | A06 | 首次请求仅启动一次。无首帧不进入 live，失败回落，过期回调不能复活旧采集。父端异常断开触发退出。 | [命令](enhanced.test.mjs)、[管道](Etw/ControlTests.cs)、[离线计量](Etw/Program.cs) |

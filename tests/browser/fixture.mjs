@@ -122,8 +122,8 @@ export function detailWaves() {
   return {rx:scan(131, true), tx:scan(186, false)};
 }
 
-// One 64-byte packet in each direction for 100 ms, followed by silence.
-// Keep the clock and speed jitter local to this page.
+// Keep the clock and speed jitter local to this page. Feed an ETW snapshot
+// every 100 ms, independently of how fast the browser paints in CI.
 export function sparkFixture() {
   let socket, now = 0;
   const frames = [];
@@ -136,19 +136,19 @@ export function sparkFixture() {
     close() {}
   };
 
+  window.playTraffic = (activePorts, count) => {
+    const sum = key => activePorts.reduce((total, row) => total + (row[key] ?? 0), 0);
+    const data = JSON.stringify({dataSource:'etw', rxBps:sum('rxBps'), txBps:sum('txBps'), activePorts});
+    for (let i=0; i<count; i++) {
+      if (i%2 === 0) socket.onmessage({data});
+      now += 50;
+      frames.splice(0).forEach(fn => fn(now));
+    }
+  };
+
+  // One 64-byte packet in each direction for 100 ms, followed by silence.
   window.sampleSparks = () => {
     const ctx = document.querySelector('canvas').getContext('2d');
-    function advance(packet) {
-      const bps = packet ? 640 : 0;
-      socket.onmessage({data:JSON.stringify({
-        dataSource:'etw', rxBps:bps, txBps:bps,
-        activePorts:packet ? [{port:1024, rxBps:bps, txBps:bps, rxPps:10, txPps:10}] : [],
-      })});
-      for (let i=0; i<2; i++) {
-        now += 50;
-        frames.splice(0).forEach(fn => fn(now));
-      }
-    }
 
     // 2× backing pixels. Scan the first lane at opposite ends of the canvas.
     function profile(rx) {
@@ -171,10 +171,98 @@ export function sparkFixture() {
     }
 
     function sample() {
-      advance(false);
+      window.playTraffic([], 2);
       return {rx:profile(true), tx:profile(false)};
     }
-    advance(true);
+    window.playTraffic([{port:1024, rxBps:640, txBps:640, rxPps:10, txPps:10}], 2);
     return [sample(), sample()]; // 200 ms and 300 ms
   };
+}
+
+// Enter the last lane at every level. Only after detail opens, start RX in
+// one sibling of each ancestor. Frozen snapshots cannot satisfy this test.
+export function sampleReturns() {
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const active = [65535, 65472, 64032, 9216].map(port => ({port, rxBps:1048576, rxPps:1024}));
+  for (let i=0; i<3; i++) {
+    canvas.dispatchEvent(new MouseEvent('click', {clientX:720, clientY:824}));
+    canvas.dispatchEvent(new PointerEvent('pointerleave'));
+    window.playTraffic([], 12);
+  }
+  const detail = document.querySelector('#detail-port').textContent;
+  window.playTraffic(active, 60);
+  function cyan(y) {
+    const {data} = ctx.getImageData(510, y, 420, 19);
+    let count = 0;
+    for (let i=0; i<data.length; i+=4) {
+      if (Math.min(data[i+1], data[i+2]) > data[i]+25) count++;
+    }
+    return count;
+  }
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const layout = (() => {
+    const height = window.innerHeight;
+    const top = clamp(height * 0.045, 18, 46);
+    const bottom = clamp(height * 0.08, 46, 76);
+    return {top, pipeHeight:Math.max(1, height - top - bottom)};
+  })();
+  const ease = value => value < 0.5 ? 4 * value * value * value : 1 - Math.pow(-2 * value + 2, 3) / 2;
+  function expectedSiblingRow(parentRange, sourceStart, siblingPort, elapsed, laneCount) {
+    const [start, end] = parentRange.replace('RANGE ', '').split('-').map(Number);
+    const portsPerLane = Math.ceil((end - start + 1) / laneCount);
+    const parentLane = clamp(Math.floor((sourceStart - start) / portsPerLane), 0, laneCount - 1);
+    const siblingLane = clamp(Math.floor((siblingPort - start) / portsPerLane), 0, laneCount - 1);
+    const regularHeight = layout.pipeHeight / laneCount;
+    const rowY = lane => layout.top + lane * regularHeight;
+    const rowHeight = lane => lane === laneCount - 1 ? layout.top + layout.pipeHeight - rowY(lane) : regularHeight;
+    if (elapsed >= 520) {
+      const y = rowY(siblingLane);
+      const height = rowHeight(siblingLane);
+      return {mode:'stable', parentLane, siblingLane, y, height,
+        insidePipeArea:y >= layout.top && y + height <= layout.top + layout.pipeHeight};
+    }
+    const amount = ease(clamp(elapsed / 520, 0, 1));
+    const sourceY = rowY(parentLane);
+    const sourceHeight = rowHeight(parentLane);
+    const viewportY = layout.top + (sourceY - layout.top) * amount;
+    const viewportHeight = layout.pipeHeight + (sourceHeight - layout.pipeHeight) * amount;
+    const scale = viewportHeight / Math.max(1e-6, sourceHeight);
+    let y, height;
+    if (siblingLane < parentLane) {
+      y = viewportY - (sourceY - rowY(siblingLane)) * scale;
+      height = rowHeight(siblingLane) * scale;
+    } else if (siblingLane > parentLane) {
+      y = viewportY + viewportHeight + (rowY(siblingLane) - sourceY - sourceHeight) * scale;
+      height = rowHeight(siblingLane) * scale;
+    } else { y = viewportY; height = viewportHeight; }
+    return {mode:'zoom', parentRange, sourceStart, laneCount, parentLane, siblingLane, y, height,
+      insidePipeArea:y + height > layout.top && y < layout.top + layout.pipeHeight};
+  }
+  const returns = [];
+  const debugSnapshot = () => window.__firewallWallpaperDebug?.snapshot() ?? null;
+  const siblingPorts = [65472, 64032, 9216];
+  for (let index=0; index<3; index++) {
+    const before = debugSnapshot();
+    window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+    const cameraReturn = index > 0; // first Esc exits detail; the next two are camera zoom returns
+    const laneCount = cameraReturn ? 32 : 64;
+    let range;
+    let sampleY = 42;
+    let elapsed = 0;
+    const phases = [1, 4, 6].map(frames => { // cumulative 50, 250 and 550 ms
+      window.playTraffic(active, frames);
+      elapsed += frames * 50;
+      // HUD changes to the target parent on the first animation frame after Escape.
+      range ??= document.querySelector('#view-range').textContent;
+      if (cameraReturn && elapsed === 50) {
+        const stable = expectedSiblingRow(range, before.view.start, siblingPorts[index], 550, laneCount);
+        sampleY = Math.round(stable.y + stable.height / 2 - 9);
+      }
+      const expected = expectedSiblingRow(range, before.view.start, siblingPorts[index], elapsed, laneCount);
+      return {elapsed, lit:cyan(sampleY), idle:cyan(71), sampleY, expected, snapshot:debugSnapshot()};
+    });
+    returns.push({range:document.querySelector('#view-range').textContent, siblingPort:siblingPorts[index], before, phases});
+  }
+  return {detail, returns};
 }
